@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! betterSVG 的 CPUI 全功能版入口（二进制名 `betterSVG`）。
 //!
 //! 功能：读取剪贴板/文件、完整转换选项（含 ACI 颜色映射表）、

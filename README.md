@@ -83,7 +83,7 @@ betterSVG/
 ## 持续集成与发布
 
 - **CI**（`.github/workflows/ci.yml`）：`push` 到 `main` / `master`、Pull Request 及手动触发时，在 `windows-latest` 上运行 `cargo test --workspace --locked` 与 `cargo build --release --bin betterSVG --locked`，并上传 `betterSVG.exe` 构建产物。
-- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签（如 `v0.2.0`）时运行测试与发布构建，并通过 `softprops/action-gh-release` 发布 GitHub Release，附带 `betterSVG.exe`、`betterSVG.exe.sha256` 校验文件与自动生成的发布说明；带预发布后缀的标签（如 `v0.2.0-rc1`）会标记为预发布。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签（如 `v0.2.1`）时运行测试与发布构建，并通过 `softprops/action-gh-release` 发布 GitHub Release，附带 `betterSVG.exe`、`betterSVG.exe.sha256` 校验文件与自动生成的发布说明；带预发布后缀的标签（如 `v0.2.1-rc1`）会标记为预发布。
 
 ## 许可证
 
