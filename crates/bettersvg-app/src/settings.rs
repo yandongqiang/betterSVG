@@ -13,8 +13,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bettersvg::converter::{
-    AciEntry, BackgroundMode, ColorMode, ConvertOptions, FillColorMode, ImageSizeMode, LineWidthMode, Rgb,
-    UnitSystem,
+    AciEntry, BackgroundMode, ColorMode, ConvertOptions, FillColorMode, ImageSizeMode,
+    LineWidthMode, Rgb, UnitSystem,
 };
 
 /// 配置目录名。
@@ -96,15 +96,18 @@ pub fn save_to_path(path: &Path, settings: &Settings) -> Result<(), String> {
         }
     }
     let text = serialize_settings(settings);
-    let tmp = path.with_extension("json.tmp");
-    let tmp_result = std::fs::write(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, path));
-    match tmp_result {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let _ = std::fs::remove_file(&tmp);
-            std::fs::write(path, text.as_bytes()).map_err(|e| format!("无法写入配置文件：{e}"))
-        }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+    if let Err(rename_err) =
+        std::fs::write(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, path))
+    {
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(path, text.as_bytes()).map_err(|write_err| {
+            format!("无法原子写入配置文件（重命名失败：{rename_err}；直接写入失败：{write_err}）")
+        })?;
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -198,13 +201,19 @@ pub fn serialize_settings(settings: &Settings) -> String {
             FillColorMode::Advanced => "advanced",
         }),
     );
-    push("image_size_mode", json_escape(image_size_mode_name(o.image_size_mode)));
+    push(
+        "image_size_mode",
+        json_escape(image_size_mode_name(o.image_size_mode)),
+    );
     match o.image_size_mode {
         ImageSizeMode::DontChange => {}
         ImageSizeMode::ScalePercent(v) => push("image_size_percent", json_f64(v)),
         ImageSizeMode::TargetWidthInch(v) => push("image_size_width_inch", json_f64(v)),
         ImageSizeMode::TargetHeightInch(v) => push("image_size_height_inch", json_f64(v)),
-        ImageSizeMode::Ratio { wmf_inch, drawing_units } => {
+        ImageSizeMode::Ratio {
+            wmf_inch,
+            drawing_units,
+        } => {
             push("image_size_wmf_inch", json_f64(wmf_inch));
             push("image_size_drawing_units", json_f64(drawing_units));
         }
@@ -252,6 +261,7 @@ enum JsonValue {
 }
 
 struct Parser<'a> {
+    text: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
@@ -259,6 +269,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
         Self {
+            text,
             bytes: text.as_bytes(),
             pos: 0,
         }
@@ -284,7 +295,10 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             Ok(())
         } else {
-            Err(format!("配置第 {} 字节处缺少 '{}'", self.pos, expected as char))
+            Err(format!(
+                "配置第 {} 字节处缺少 '{}'",
+                self.pos, expected as char
+            ))
         }
     }
 
@@ -294,7 +308,8 @@ impl<'a> Parser<'a> {
             .get(self.pos..self.pos + 4)
             .ok_or_else(|| "配置中的 \\u 转义不完整".to_string())?;
         let text = std::str::from_utf8(slice).map_err(|_| "配置中的 \\u 转义非法".to_string())?;
-        let value = u16::from_str_radix(text, 16).map_err(|_| "配置中的 \\u 转义非法".to_string())?;
+        let value =
+            u16::from_str_radix(text, 16).map_err(|_| "配置中的 \\u 转义非法".to_string())?;
         self.pos += 4;
         Ok(value)
     }
@@ -333,6 +348,7 @@ impl<'a> Parser<'a> {
                                 if self.bytes.get(self.pos) == Some(&b'\\')
                                     && self.bytes.get(self.pos + 1) == Some(&b'u')
                                 {
+                                    let saved_pos = self.pos;
                                     self.pos += 2;
                                     let low = self.parse_hex4()?;
                                     if (0xDC00..=0xDFFF).contains(&low) {
@@ -341,6 +357,8 @@ impl<'a> Parser<'a> {
                                             + (low - 0xDC00) as u32;
                                         out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
                                     } else {
+                                        // 紧随的 \uXXXX 不是低代理项，回退游标避免吞字符。
+                                        self.pos = saved_pos;
                                         out.push('\u{FFFD}');
                                     }
                                 } else {
@@ -354,10 +372,15 @@ impl<'a> Parser<'a> {
                     }
                 }
                 _ => {
+                    if b < 0x20 {
+                        return Err("配置 JSON 字符串包含未转义控制字符".into());
+                    }
                     let start = self.pos;
-                    let rest = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|_| "配置 JSON 不是有效的 UTF-8".to_string())?;
-                    let ch = rest.chars().next().ok_or_else(|| "配置 JSON 字符串未结束".to_string())?;
+                    let rest = &self.text[start..];
+                    let ch = rest
+                        .chars()
+                        .next()
+                        .ok_or_else(|| "配置 JSON 字符串未结束".to_string())?;
                     out.push(ch);
                     self.pos = start + ch.len_utf8();
                 }
@@ -437,19 +460,41 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_number_token(&mut self) -> Result<(), String> {
-        let start = self.pos;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E') {
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        match self.peek() {
+            Some(b'0') => self.pos += 1,
+            Some(b'1'..=b'9') => {
                 self.pos += 1;
-            } else {
-                break;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err("配置 JSON 数值格式错误".into()),
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err("配置 JSON 小数部分格式错误".into());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
             }
         }
-        if self.pos == start {
-            Err("配置 JSON 数值格式错误".into())
-        } else {
-            Ok(())
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err("配置 JSON 指数部分格式错误".into());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
         }
+        Ok(())
     }
 
     fn parse_value(&mut self) -> Result<JsonValue, String> {
@@ -477,7 +522,9 @@ impl<'a> Parser<'a> {
                 self.skip_number_token()?;
                 let text = std::str::from_utf8(&self.bytes[start..self.pos])
                     .map_err(|_| "配置 JSON 数值非法".to_string())?;
-                let num = text.parse::<f64>().map_err(|_| "配置 JSON 数值非法".to_string())?;
+                let num = text
+                    .parse::<f64>()
+                    .map_err(|_| "配置 JSON 数值非法".to_string())?;
                 Ok(JsonValue::Num(num))
             }
             None => Err("配置 JSON 意外结束".into()),
@@ -683,6 +730,7 @@ impl Builder {
 
 /// 解析扁平 JSON 配置；语法错误返回 `Err`，由调用方回退到默认设置。
 pub fn parse_settings_json(text: &str) -> Result<Settings, String> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut parser = Parser::new(text);
     parser.expect(b'{')?;
     let mut builder = Builder::new();
@@ -749,7 +797,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("bettersvg-test-{tag}-{}-{stamp}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "bettersvg-test-{tag}-{}-{stamp}",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -838,8 +889,9 @@ mod tests {
         assert_eq!(untouched.line_color, default_first.line_color);
 
         // 错误类型 / 缺失字段不影响其它字段。
-        let parsed = parse_settings_json(r#"{"margin_mm": "oops", "trim": 1, "rotation_deg": 400}"#)
-            .expect("类型错误字段应被忽略");
+        let parsed =
+            parse_settings_json(r#"{"margin_mm": "oops", "trim": 1, "rotation_deg": 400}"#)
+                .expect("类型错误字段应被忽略");
         assert_eq!(parsed.options.margin_mm, defaults.options.margin_mm);
         assert_eq!(parsed.options.trim, defaults.options.trim);
         assert_eq!(parsed.options.rotation_deg, 40.0);
@@ -894,7 +946,10 @@ mod tests {
 
     #[test]
     fn settings_path_prefers_appdata_with_exe_dir_fallback() {
-        let p = resolve_settings_path(Some(OsString::from("C:/Users/demo/AppData/Roaming")), Some(PathBuf::from("C:/app")));
+        let p = resolve_settings_path(
+            Some(OsString::from("C:/Users/demo/AppData/Roaming")),
+            Some(PathBuf::from("C:/app")),
+        );
         assert!(p.ends_with("bettersvg/settings.json") || p.ends_with("bettersvg\\settings.json"));
         assert!(p.starts_with("C:/Users/demo/AppData/Roaming"));
 
@@ -904,5 +959,32 @@ mod tests {
 
         let p = resolve_settings_path(Some(OsString::new()), Some(PathBuf::from("C:/app")));
         assert!(p.starts_with("C:/app"), "空 APPDATA 应回退到 exe 目录");
+    }
+
+    #[test]
+    fn parser_strips_utf8_bom() {
+        let parsed =
+            parse_settings_json("\u{FEFF}{\"auto_read\": true}").expect("应允许 UTF-8 BOM");
+        assert!(parsed.auto_read);
+    }
+
+    #[test]
+    fn parser_rejects_unescaped_control_chars() {
+        assert!(parse_settings_json("{\"k\": \"a\nb\"}").is_err());
+    }
+
+    #[test]
+    fn parser_rejects_non_rfc8259_numbers() {
+        assert!(parse_settings_json("{\"margin_mm\": .5}").is_err());
+        assert!(parse_settings_json("{\"margin_mm\": 1.}").is_err());
+        assert!(parse_settings_json("{\"margin_mm\": +1}").is_err());
+        assert!(parse_settings_json("{\"margin_mm\": 01}").is_err());
+    }
+
+    #[test]
+    fn parser_preserves_char_after_lone_high_surrogate() {
+        let mut parser = Parser::new("\"\\uD800\\u0041\"");
+        let parsed = parser.parse_string().expect("应能容忍孤立高代理项");
+        assert_eq!(parsed, "\u{FFFD}A");
     }
 }

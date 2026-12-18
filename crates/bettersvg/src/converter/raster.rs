@@ -20,9 +20,20 @@ pub struct RasterImage {
 impl RasterImage {
     /// 按 DPI 换算的物理尺寸（毫米）。
     pub fn size_mm(&self) -> (f64, f64) {
-        let dpi_x = if self.dpi_x.is_finite() && self.dpi_x > 1.0 { self.dpi_x } else { 96.0 };
-        let dpi_y = if self.dpi_y.is_finite() && self.dpi_y > 1.0 { self.dpi_y } else { 96.0 };
-        (self.width_px as f64 / dpi_x * 25.4, self.height_px as f64 / dpi_y * 25.4)
+        let dpi_x = if self.dpi_x.is_finite() && self.dpi_x > 1.0 {
+            self.dpi_x
+        } else {
+            96.0
+        };
+        let dpi_y = if self.dpi_y.is_finite() && self.dpi_y > 1.0 {
+            self.dpi_y
+        } else {
+            96.0
+        };
+        (
+            self.width_px as f64 / dpi_x * 25.4,
+            self.height_px as f64 / dpi_y * 25.4,
+        )
     }
 }
 
@@ -57,7 +68,11 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>> {
         if width <= 0 || height <= 0 {
             return Err(ConvertError::InvalidData("位图尺寸无效".into()));
         }
-        let palette_entries = if bpp <= 8 { 1usize << bpp } else { 0 };
+        let palette_entries = if bpp > 0 && bpp <= 8 {
+            1usize << bpp
+        } else {
+            0
+        };
         let palette_start = 12usize;
         let palette_bytes = palette_entries * 3;
         if dib.len() < palette_start + palette_bytes {
@@ -94,15 +109,17 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>> {
         let bpp = u16_at(dib, 14).unwrap_or(0) as u32;
         let compression = u32_at(dib, 16).unwrap_or(0);
         let clr_used = u32_at(dib, 32).unwrap_or(0) as usize;
-        if width <= 0 || height == 0 {
-            return Err(ConvertError::InvalidData("位图尺寸无效".into()));
-        }
+        check_image_dims(width, height)?;
         // 内嵌 JPEG/PNG 的 DIB 很少见，直接拒绝，让上层改用其它剪贴板格式。
         if compression == 4 || compression == 5 {
             return Err(ConvertError::Unsupported("内嵌 JPEG/PNG 的 DIB".into()));
         }
         let palette_bytes = if bpp > 0 && bpp <= 8 {
-            let entries = if clr_used > 0 { clr_used } else { 1usize << bpp };
+            let entries = if clr_used > 0 {
+                clr_used
+            } else {
+                1usize << bpp
+            };
             let available = (dib.len() - header_size) / 4;
             entries.min(available) * 4
         } else if header_size == 40 && compression == 3 {
@@ -117,7 +134,12 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>> {
             return Err(ConvertError::InvalidData("DIB 像素数据不完整".into()));
         }
         file.extend_from_slice(b"BM");
-        let file_size = (14 + dib.len()) as u32;
+        let file_size = u32::try_from(
+            14usize
+                .checked_add(dib.len())
+                .ok_or_else(|| ConvertError::InvalidData("DIB 数据过大".into()))?,
+        )
+        .map_err(|_| ConvertError::InvalidData("DIB 超过 4GB 上限".into()))?;
         file.extend_from_slice(&file_size.to_le_bytes());
         file.extend_from_slice(&0u32.to_le_bytes());
         file.extend_from_slice(&(pixel_offset as u32).to_le_bytes());
@@ -127,7 +149,8 @@ pub fn dib_to_bmp(dib: &[u8]) -> Result<Vec<u8>> {
     if file.len() < 14 {
         return Err(ConvertError::InvalidData("BMP 数据为空".into()));
     }
-    let size = file.len() as u32;
+    let size = u32::try_from(file.len())
+        .map_err(|_| ConvertError::InvalidData("BMP 超过 4GB 上限".into()))?;
     file[2..6].copy_from_slice(&size.to_le_bytes());
     Ok(file)
 }
@@ -142,7 +165,12 @@ fn dib_metrics(dib: &[u8]) -> Option<(u32, u32, f64, f64)> {
         let height = i32_at(dib, 8)?;
         let xppm = i32_at(dib, 24).unwrap_or(0).unsigned_abs() as f64;
         let yppm = i32_at(dib, 28).unwrap_or(0).unsigned_abs() as f64;
-        (width, height, (xppm * 0.0254).round() as i32, (yppm * 0.0254).round() as i32)
+        (
+            width,
+            height,
+            (xppm * 0.0254).round() as i32,
+            (yppm * 0.0254).round() as i32,
+        )
     };
     if width <= 0 || height == 0 {
         return None;
@@ -165,15 +193,48 @@ fn encode_png(image: &image::DynamicImage) -> Result<(Vec<u8>, u32, u32)> {
         encoder.set_depth(png::BitDepth::Eight);
         // 压缩级别适中，兼顾文件大小与转换速度。
         encoder.set_compression(png::Compression::Default);
-        let mut writer = encoder.write_header().map_err(|e| ConvertError::InvalidData(format!("PNG 编码失败：{e}")))?;
-        writer.write_image_data(rgba.as_raw()).map_err(|e| ConvertError::InvalidData(format!("PNG 编码失败：{e}")))?;
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| ConvertError::InvalidData(format!("PNG 编码失败：{e}")))?;
+        writer
+            .write_image_data(rgba.as_raw())
+            .map_err(|e| ConvertError::InvalidData(format!("PNG 编码失败：{e}")))?;
     }
     Ok((png, width, height))
 }
 
+const MAX_IMAGE_DIM: u32 = 16_384;
+const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
+
+fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits
+}
+
+fn check_image_dims(width: i32, height: i32) -> Result<()> {
+    if width <= 0 || height == 0 {
+        return Err(ConvertError::InvalidData("位图尺寸无效".into()));
+    }
+    let w = width as u64;
+    let h = height.unsigned_abs() as u64;
+    if w > MAX_IMAGE_DIM as u64
+        || h > MAX_IMAGE_DIM as u64
+        || w.saturating_mul(h) > MAX_IMAGE_PIXELS
+    {
+        return Err(ConvertError::InvalidData("位图尺寸超出安全上限".into()));
+    }
+    Ok(())
+}
+
 fn decode_bmp_bytes(bmp: &[u8]) -> Result<image::DynamicImage> {
-    let reader = image::ImageReader::with_format(Cursor::new(bmp), image::ImageFormat::Bmp);
-    reader.decode().map_err(|e| ConvertError::InvalidData(format!("位图解码失败：{e}")))
+    let mut reader = image::ImageReader::with_format(Cursor::new(bmp), image::ImageFormat::Bmp);
+    reader.limits(image_limits());
+    reader
+        .decode()
+        .map_err(|e| ConvertError::InvalidData(format!("位图解码失败：{e}")))
 }
 
 /// 把剪贴板中的 DIB 解码为 PNG。
@@ -181,12 +242,19 @@ pub fn decode_dib(dib: &[u8]) -> Result<RasterImage> {
     if dib.is_empty() {
         return Err(ConvertError::Empty);
     }
-    let (width, height, dpi_x, dpi_y) = dib_metrics(dib).ok_or_else(|| ConvertError::InvalidData("DIB 头无效".into()))?;
+    let (width, height, dpi_x, dpi_y) =
+        dib_metrics(dib).ok_or_else(|| ConvertError::InvalidData("DIB 头无效".into()))?;
     let bmp = dib_to_bmp(dib)?;
     let image = decode_bmp_bytes(&bmp)?;
     let (png, png_w, png_h) = encode_png(&image)?;
     let _ = (width, height);
-    Ok(RasterImage { png, width_px: png_w, height_px: png_h, dpi_x, dpi_y })
+    Ok(RasterImage {
+        png,
+        width_px: png_w,
+        height_px: png_h,
+        dpi_x,
+        dpi_y,
+    })
 }
 
 /// 把 BMP 文件字节解码为 PNG。
@@ -203,7 +271,12 @@ pub fn decode_bmp(bytes: &[u8]) -> Result<RasterImage> {
         let yppm = i32_at(bytes, 42).unwrap_or(0).unsigned_abs() as f64;
         let dx = (xppm * 0.0254).round();
         let dy = (yppm * 0.0254).round();
-        (w, h, if dx > 1.0 { dx } else { 96.0 }, if dy > 1.0 { dy } else { 96.0 })
+        (
+            w,
+            h,
+            if dx > 1.0 { dx } else { 96.0 },
+            if dy > 1.0 { dy } else { 96.0 },
+        )
     } else {
         (0, 0, 96.0, 96.0)
     };
@@ -213,7 +286,13 @@ pub fn decode_bmp(bytes: &[u8]) -> Result<RasterImage> {
     let _ = pixel_offset;
     let image = decode_bmp_bytes(bytes)?;
     let (png, png_w, png_h) = encode_png(&image)?;
-    Ok(RasterImage { png, width_px: png_w, height_px: png_h, dpi_x, dpi_y })
+    Ok(RasterImage {
+        png,
+        width_px: png_w,
+        height_px: png_h,
+        dpi_x,
+        dpi_y,
+    })
 }
 
 /// 用一张位图构造中间场景，后续可用同样的选项生成 SVG。
@@ -267,10 +346,19 @@ pub fn decode_png(bytes: &[u8]) -> Result<RasterImage> {
             dpi_y = dy;
         }
     }
-    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
+    reader.limits(image_limits());
+    let image = reader
+        .decode()
         .map_err(|e| ConvertError::InvalidData(format!("PNG 解码失败：{e}")))?;
     let (png, width_px, height_px) = encode_png(&image)?;
-    Ok(RasterImage { png, width_px, height_px, dpi_x, dpi_y })
+    Ok(RasterImage {
+        png,
+        width_px,
+        height_px,
+        dpi_x,
+        dpi_y,
+    })
 }
 
 /// 一步完成：PNG 字节 → 中间场景。
@@ -322,14 +410,19 @@ mod tests {
         assert_eq!(image.width_px, 4);
         assert_eq!(image.height_px, 2);
         assert!((image.dpi_x - 96.0).abs() < 0.6);
-        assert_eq!(&image.png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert_eq!(
+            &image.png[..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
         let drawing = raster_drawing(&image);
         assert_eq!(drawing.source, SourceKind::Raster);
         assert_eq!(drawing.items.len(), 1);
 
         // PNG 回读（剪贴板注册格式 PNG 的路径）。
         let again = parse_png(&image.png).unwrap();
-        let Item::Image(item) = &again.items[0] else { panic!("应当是嵌入图片") };
+        let Item::Image(item) = &again.items[0] else {
+            panic!("应当是嵌入图片")
+        };
         assert_eq!(item.png, image.png);
         assert!((again.page_width_mm - 4.0 / 96.0 * 25.4).abs() < 0.01);
     }

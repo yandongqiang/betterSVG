@@ -27,7 +27,7 @@
 ## 构建与运行
 
 ```bash
-# 运行全部测试（核心库 58 + 样例 5 + 界面 12，共 75 项）
+# 运行全部测试（核心库 58 + 样例 5 + 界面 19，共 82 项）
 cargo test --workspace
 
 # 构建发布版界面程序
@@ -50,7 +50,7 @@ target/release/betterSVG.exe crates/bettersvg/tests/fixtures/sample_emfonly.emf
 - **自动读取 / 自动转换**：顶部工具栏开关。自动读取仅更新预览；自动转换会在检测到新的 CAD 剪贴板内容时转换并写回剪贴板，随后可直接在 Word 或 OnlyOffice 中粘贴。高级选项弹窗打开时主界面与快捷键不可交互。
 - **保存 SVG**：点击「保存 SVG…」或按 `Ctrl+S`，将当前 SVG 保存到文件。
 - **复制 SVG**：点击「复制 SVG」或按 `Ctrl+C`，将转换后的 SVG 写入剪贴板，随后可在 Word 或 OnlyOffice 中按 `Ctrl+V` 粘贴为矢量图。
-- **关于 / 帮助**：点击工具栏「关于/帮助」查看版本、快捷键与支持格式说明。
+- **关于 / 帮助**：点击工具栏「关于/帮助」查看版本、快捷键与支持格式说明，并可点击「检查更新」查询 GitHub Releases 最新版本。
 - **设置保存位置**：默认 `%APPDATA%\bettersvg\settings.json`；`APPDATA` 不可用时回退到可执行文件目录下的 `bettersvg\settings.json`。左侧面板顶部显示「自动保存默认值」。
 
 ## 项目结构
@@ -75,7 +75,9 @@ betterSVG/
     │   │   └── converter/      # EMF/WMF 解析、文字轮廓、SVG 输出、位图
     │   └── tests/              # 端到端测试与 EMF/WMF 样例
     └── bettersvg-app/          # 基于 CPUI 的图形界面（可执行文件 betterSVG.exe）
-        └── src/                # main / app / model / render / settings
+        ├── assets/             # 程序图标（icon.ico / icon.png）
+        ├── build.rs            # Windows 下嵌入 exe 图标资源（winresource）
+        └── src/                # main / app / model / render / settings / updater
 ```
 
 ## 持续集成与发布

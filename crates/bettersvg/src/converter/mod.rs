@@ -85,7 +85,11 @@ pub enum ColorMode {
 }
 
 impl ColorMode {
-    pub const ALL: [ColorMode; 3] = [ColorMode::Preserve, ColorMode::WhiteToBlack, ColorMode::Monochrome];
+    pub const ALL: [ColorMode; 3] = [
+        ColorMode::Preserve,
+        ColorMode::WhiteToBlack,
+        ColorMode::Monochrome,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -345,7 +349,11 @@ pub struct Rgb {
 
 impl Rgb {
     pub const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
-    pub const WHITE: Rgb = Rgb { r: 255, g: 255, b: 255 };
+    pub const WHITE: Rgb = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
 
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
@@ -388,11 +396,19 @@ pub struct Paint {
 
 impl Paint {
     pub const fn solid(color: Rgb) -> Self {
-        Self { color, opacity: 1.0, ink: false }
+        Self {
+            color,
+            opacity: 1.0,
+            ink: false,
+        }
     }
 
     pub const fn ink(color: Rgb) -> Self {
-        Self { color, opacity: 1.0, ink: true }
+        Self {
+            color,
+            opacity: 1.0,
+            ink: true,
+        }
     }
 }
 
@@ -459,23 +475,51 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    pub const IDENTITY: Matrix = Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
+    pub const IDENTITY: Matrix = Matrix {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        e: 0.0,
+        f: 0.0,
+    };
 
     pub const fn new(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Self {
         Self { a, b, c, d, e, f }
     }
 
     pub const fn translate(tx: f64, ty: f64) -> Self {
-        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+        Self {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: tx,
+            f: ty,
+        }
     }
 
     pub const fn scale(sx: f64, sy: f64) -> Self {
-        Self { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+        Self {
+            a: sx,
+            b: 0.0,
+            c: 0.0,
+            d: sy,
+            e: 0.0,
+            f: 0.0,
+        }
     }
 
     pub fn rotate(radians: f64) -> Self {
         let (s, c) = radians.sin_cos();
-        Self { a: c, b: s, c: -s, d: c, e: 0.0, f: 0.0 }
+        Self {
+            a: c,
+            b: s,
+            c: -s,
+            d: c,
+            e: 0.0,
+            f: 0.0,
+        }
     }
 
     /// `self * other`：先应用 `other`，再应用 `self`。
@@ -491,7 +535,10 @@ impl Matrix {
     }
 
     pub fn apply(self, x: f64, y: f64) -> (f64, f64) {
-        (self.a * x + self.c * y + self.e, self.b * x + self.d * y + self.f)
+        (
+            self.a * x + self.c * y + self.e,
+            self.b * x + self.d * y + self.f,
+        )
     }
 
     pub fn apply_vec(self, x: f64, y: f64) -> (f64, f64) {
@@ -528,11 +575,21 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Self {
-        Self { min_x: min_x.min(max_x), min_y: min_y.min(max_y), max_x: min_x.max(max_x), max_y: min_y.max(max_y) }
+        Self {
+            min_x: min_x.min(max_x),
+            min_y: min_y.min(max_y),
+            max_x: min_x.max(max_x),
+            max_y: min_y.max(max_y),
+        }
     }
 
     pub fn from_point(x: f64, y: f64) -> Self {
-        Self { min_x: x, min_y: y, max_x: x, max_y: y }
+        Self {
+            min_x: x,
+            min_y: y,
+            max_x: x,
+            max_y: y,
+        }
     }
 
     pub fn union(&mut self, other: Bounds) {
@@ -568,7 +625,12 @@ impl Bounds {
         if max_x < min_x || max_y < min_y {
             Bounds::from_point(min_x, min_y)
         } else {
-            Bounds { min_x, min_y, max_x, max_y }
+            Bounds {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            }
         }
     }
 
@@ -621,13 +683,25 @@ impl Path {
         }
     }
 
-    fn sample_cubic(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+    fn sample_cubic(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        x3: f64,
+        y3: f64,
+    ) {
         const STEPS: usize = 12;
         for i in 1..=STEPS {
             let t = i as f64 / STEPS as f64;
             let mt = 1.0 - t;
-            let x = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
-            let y = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;
+            let x =
+                mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
+            let y =
+                mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;
             self.add_point(x, y);
         }
     }
@@ -693,7 +767,9 @@ impl Path {
                 PathCmd::MoveTo(x, y) => self.move_to(x, y),
                 PathCmd::LineTo(x, y) => self.line_to(x, y),
                 PathCmd::QuadTo(cx, cy, x, y) => self.quad_to(cx, cy, x, y),
-                PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => self.cubic_to(c1x, c1y, c2x, c2y, x, y),
+                PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    self.cubic_to(c1x, c1y, c2x, c2y, x, y)
+                }
                 PathCmd::Close => self.close(),
             }
         }
@@ -750,7 +826,11 @@ pub struct Shape {
 impl Shape {
     pub fn bounds(&self) -> Option<Bounds> {
         let base = self.path.bounds?;
-        let pad = self.stroke.as_ref().map(|s| s.width_mm / 2.0).unwrap_or(0.0);
+        let pad = self
+            .stroke
+            .as_ref()
+            .map(|s| s.width_mm / 2.0)
+            .unwrap_or(0.0);
         Some(base.expand(pad))
     }
 }

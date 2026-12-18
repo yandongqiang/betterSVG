@@ -6,16 +6,31 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
+      # TODO: Pin third-party actions to verified commit SHAs (e.g. via Dependabot).
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
 
       - name: Test workspace
         run: cargo test --workspace --locked
@@ -29,3 +44,17 @@ jobs:
           name: betterSVG-windows-x64
           path: target/release/betterSVG.exe
           if-no-files-found: error
+
+  check-non-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # TODO: Pin third-party actions to verified commit SHAs (e.g. via Dependabot).
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check workspace (fallback.rs path)
+        run: cargo check --workspace --locked

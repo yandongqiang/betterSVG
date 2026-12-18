@@ -5,13 +5,18 @@ use std::ptr::{null, null_mut};
 use std::thread::sleep;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{HANDLE, HGLOBAL, GlobalFree};
-use windows_sys::Win32::Graphics::Gdi::{DeleteEnhMetaFile, GetEnhMetaFileBits, GetMetaFileBitsEx, HENHMETAFILE, HMETAFILE};
-use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW, GetClipboardSequenceNumber,
-    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows_sys::Win32::Graphics::Gdi::{
+    DeleteEnhMetaFile, GetEnhMetaFileBits, GetMetaFileBitsEx, HENHMETAFILE, HMETAFILE,
 };
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows_sys::Win32::System::Ole::{CF_ENHMETAFILE, CF_METAFILEPICT};
 
 use super::{ClipboardData, ClipboardSnapshot};
@@ -238,7 +243,12 @@ fn read_metafilepict() -> Option<Vec<u8>> {
         if ptr.is_null() {
             return None;
         }
-        let pict = MetafilePict { mm: (*ptr).mm, x_ext: (*ptr).x_ext, y_ext: (*ptr).y_ext, h_mf: (*ptr).h_mf };
+        let pict = MetafilePict {
+            mm: (*ptr).mm,
+            x_ext: (*ptr).x_ext,
+            y_ext: (*ptr).y_ext,
+            h_mf: (*ptr).h_mf,
+        };
         GlobalUnlock(handle as HGLOBAL);
         if pict.h_mf.is_null() {
             return None;
@@ -273,7 +283,9 @@ pub fn wmf_to_emf(wmf: &[u8]) -> Option<Vec<u8>> {
     // Aldus 放置头（key = 0x9AC6CDD7）不是 WMF 记录的一部分，需要先跳过。
     // 头里同时记录了页面外框（单位为 twip，1/1440 英寸），据此还原物理尺寸。
     let mut pict: Option<MetafilePict> = None;
-    let data = if wmf.len() >= 22 && u32::from_le_bytes([wmf[0], wmf[1], wmf[2], wmf[3]]) == 0x9AC6_CDD7 {
+    let data = if wmf.len() >= 22
+        && u32::from_le_bytes([wmf[0], wmf[1], wmf[2], wmf[3]]) == 0x9AC6_CDD7
+    {
         let word = |offset: usize| u16::from_le_bytes([wmf[offset], wmf[offset + 1]]);
         let short = |offset: usize| i16::from_le_bytes([wmf[offset], wmf[offset + 1]]) as i32;
         let inch = word(14) as i32;
@@ -282,7 +294,9 @@ pub fn wmf_to_emf(wmf: &[u8]) -> Option<Vec<u8>> {
             let height = short(12) - short(8);
             if width > 0 && height > 0 {
                 // twip → 0.01 mm（HIMETRIC）。
-                let to_himetric = |v: i32| (v as i64 * 2540 / inch as i64) as i32;
+                let to_himetric = |v: i32| {
+                    (v as i64 * 2540 / inch as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+                };
                 pict = Some(MetafilePict {
                     mm: 8, // MM_ANISOTROPIC
                     x_ext: to_himetric(width),
@@ -300,7 +314,8 @@ pub fn wmf_to_emf(wmf: &[u8]) -> Option<Vec<u8>> {
     }
     unsafe {
         let mfp = pict.as_ref().map_or(null(), |p| p as *const MetafilePict);
-        let hemf = SetWinMetaFileBits(data.len() as u32, data.as_ptr(), null_mut(), mfp);
+        let data_len = u32::try_from(data.len()).ok()?;
+        let hemf = SetWinMetaFileBits(data_len, data.as_ptr(), null_mut(), mfp);
         if hemf.is_null() {
             return None;
         }
@@ -364,13 +379,19 @@ pub fn snapshot() -> ClipboardSnapshot {
     let has = |id: u32| format_ids.contains(&id);
     // 只尝试读取 CAD 矢量元文件；普通位图一律不进入下面的转换数据。
     let data = if has(CF_ENHMETAFILE as u32) {
-        read_enhmetafile().map(|bytes| ClipboardData::Emf { bytes, origin: "CF_ENHMETAFILE" })
+        read_enhmetafile().map(|bytes| ClipboardData::Emf {
+            bytes,
+            origin: "CF_ENHMETAFILE",
+        })
     } else {
         None
     };
     let data = data.or_else(|| {
         if has(CF_METAFILEPICT as u32) {
-            read_metafilepict().map(|bytes| ClipboardData::Emf { bytes, origin: "CF_METAFILEPICT（WMF）" })
+            read_metafilepict().map(|bytes| ClipboardData::Emf {
+                bytes,
+                origin: "CF_METAFILEPICT（WMF）",
+            })
         } else {
             None
         }
@@ -380,7 +401,10 @@ pub fn snapshot() -> ClipboardSnapshot {
         if emf_format != 0 && has(emf_format) {
             read_registered("EMF")
                 .filter(|b| b.len() >= 88)
-                .map(|bytes| ClipboardData::Emf { bytes, origin: "注册格式 EMF" })
+                .map(|bytes| ClipboardData::Emf {
+                    bytes,
+                    origin: "注册格式 EMF",
+                })
         } else {
             None
         }
@@ -453,28 +477,42 @@ pub fn copy_svg(svg: &str) -> Result<(), String> {
         ("HTML Format", &html),
     ];
     let _guard = ClipboardGuard::open()?;
+    let mut prepared: Vec<(&str, u32, HGLOBAL)> = Vec::with_capacity(formats.len());
+    for (name, bytes) in formats {
+        let format = registered_format(name);
+        if format == 0 {
+            continue;
+        }
+        let Some(handle) = alloc_global(bytes) else {
+            unsafe {
+                for (_, _, h) in prepared {
+                    GlobalFree(h);
+                }
+            }
+            return Err("内存不足，无法写入剪贴板".into());
+        };
+        prepared.push((name, format, handle));
+    }
+    if prepared.is_empty() {
+        return Err("无法注册 SVG 剪贴板格式".into());
+    }
     unsafe {
         if EmptyClipboard() == 0 {
+            for (_, _, h) in prepared {
+                GlobalFree(h);
+            }
             return Err("无法清空剪贴板".into());
         }
-        let mut written_any = false;
-        for (name, bytes) in formats {
-            let format = registered_format(name);
-            if format == 0 {
-                continue;
-            }
-            let Some(handle) = alloc_global(bytes) else {
-                return Err("内存不足，无法写入剪贴板".into());
-            };
+        let mut iter = prepared.into_iter();
+        while let Some((name, format, handle)) = iter.next() {
             let result = SetClipboardData(format, handle as HANDLE);
             if result.is_null() {
                 GlobalFree(handle);
+                for (_, _, rest) in iter {
+                    GlobalFree(rest);
+                }
                 return Err(format!("写入剪贴板格式 {name} 失败"));
             }
-            written_any = true;
-        }
-        if !written_any {
-            return Err("无法注册 SVG 剪贴板格式".into());
         }
     }
     Ok(())
@@ -482,7 +520,7 @@ pub fn copy_svg(svg: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_content, html_format_for_svg, is_raster_format_name, CadContent};
+    use super::{CadContent, classify_content, html_format_for_svg, is_raster_format_name};
 
     #[test]
     fn html_format_has_fragment_markers_without_cf_html_header() {
@@ -498,7 +536,13 @@ mod tests {
         assert!(start < img && img < end, "img 位于片段标记之间");
         // 不能写标准 CF_HTML 头：Word 看到合法头部会走 HTML 解析并插入空白图形，
         // 从而不再回退到 image/svg+xml。
-        for field in ["Version:", "StartHTML:", "EndHTML:", "StartFragment:", "EndFragment:"] {
+        for field in [
+            "Version:",
+            "StartHTML:",
+            "EndHTML:",
+            "StartFragment:",
+            "EndFragment:",
+        ] {
             assert!(!text.contains(field), "不应包含 CF_HTML 头字段 {field}");
         }
     }
@@ -515,8 +559,14 @@ mod tests {
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '+' || *c == '/' || *c == '=')
             .collect();
-        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        assert_eq!(std::str::from_utf8(&decoded).unwrap(), svg, "data URI 解码后等于原始 SVG");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(
+            std::str::from_utf8(&decoded).unwrap(),
+            svg,
+            "data URI 解码后等于原始 SVG"
+        );
     }
 
     fn formats(names: &[&str]) -> Vec<String> {
@@ -528,15 +578,25 @@ mod tests {
         // 模拟剪贴板里只有普通位图格式：应判为非 CAD，snapshot 的 non_cad 即取此判断。
         let found = classify_content(&formats(&["CF_DIB", "CF_DIBV5", "CF_BITMAP", "PNG"]));
         assert_eq!(found, CadContent::RasterOnly, "只有位图格式时应判为非 CAD");
-        assert!(found == CadContent::RasterOnly, "snapshot 应把 non_cad 置为 true");
+        assert!(
+            found == CadContent::RasterOnly,
+            "snapshot 应把 non_cad 置为 true"
+        );
     }
 
     #[test]
     fn emf_is_recognized_as_cad() {
         // 有 EMF 时正常识别为矢量；即便同时存在位图，也不算“只有位图”。
         let found = classify_content(&formats(&["CF_ENHMETAFILE", "CF_DIB"]));
-        assert_eq!(found, CadContent::Vector, "含 CF_ENHMETAFILE 时应识别为 CAD 矢量图");
-        assert!(found != CadContent::RasterOnly, "snapshot 不应把 non_cad 置为 true");
+        assert_eq!(
+            found,
+            CadContent::Vector,
+            "含 CF_ENHMETAFILE 时应识别为 CAD 矢量图"
+        );
+        assert!(
+            found != CadContent::RasterOnly,
+            "snapshot 不应把 non_cad 置为 true"
+        );
     }
 
     #[test]
@@ -549,7 +609,14 @@ mod tests {
 
     #[test]
     fn raster_format_names_cover_common_bitmaps() {
-        for name in ["CF_DIB", "CF_DIBV5", "CF_BITMAP", "PNG", "JPEG", "image/png"] {
+        for name in [
+            "CF_DIB",
+            "CF_DIBV5",
+            "CF_BITMAP",
+            "PNG",
+            "JPEG",
+            "image/png",
+        ] {
             assert!(is_raster_format_name(name), "{name} 应识别为普通位图");
         }
         for name in ["CF_ENHMETAFILE", "CF_METAFILEPICT", "EMF", "image/svg+xml"] {
@@ -559,6 +626,9 @@ mod tests {
 
     #[test]
     fn empty_clipboard_is_neither_cad_nor_raster() {
-        assert_eq!(classify_content(&formats(&["CF_UNICODETEXT"])), CadContent::None);
+        assert_eq!(
+            classify_content(&formats(&["CF_UNICODETEXT"])),
+            CadContent::None
+        );
     }
 }

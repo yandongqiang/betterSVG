@@ -27,7 +27,8 @@ pub fn rasterize_svg_rgba(svg: &str, max_side: u32) -> Result<PreviewImage, Stri
     if svg.contains("<text") {
         options.fontdb_mut().load_system_fonts();
     }
-    let tree = usvg::Tree::from_str(svg, &options).map_err(|e| format!("无法解析生成的 SVG：{e}"))?;
+    let tree =
+        usvg::Tree::from_str(svg, &options).map_err(|e| format!("无法解析生成的 SVG：{e}"))?;
     // 没有任何可渲染节点的 SVG（例如空的 <svg/>）同样视为无效输入。
     if tree.root().children().is_empty() {
         return Err("SVG 中没有可渲染的内容，无法生成预览".into());
@@ -40,11 +41,16 @@ pub fn rasterize_svg_rgba(svg: &str, max_side: u32) -> Result<PreviewImage, Stri
     let scale = max_side as f32 / width.max(height);
     let width_px = (width * scale).round().clamp(1.0, max_side as f32) as u32;
     let height_px = (height * scale).round().clamp(1.0, max_side as f32) as u32;
-    let mut pixmap = Pixmap::new(width_px, height_px).ok_or_else(|| "无法分配预览画布".to_string())?;
+    let mut pixmap =
+        Pixmap::new(width_px, height_px).ok_or_else(|| "无法分配预览画布".to_string())?;
     // 先铺满不透明白色：之后所有像素的 alpha 都是 255，
     // 预乘 RGBA 与 CPUI 需要的直接 RGBA 完全一致。
     pixmap.fill(Color::WHITE);
-    resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     Ok(PreviewImage {
         width: width_px,
         height: height_px,
@@ -65,7 +71,12 @@ mod tests {
         assert_eq!(image.rgba.len(), 200 * 100 * 4);
         let pixel = |x: u32, y: u32| {
             let i = ((y * image.width + x) * 4) as usize;
-            [image.rgba[i], image.rgba[i + 1], image.rgba[i + 2], image.rgba[i + 3]]
+            [
+                image.rgba[i],
+                image.rgba[i + 1],
+                image.rgba[i + 2],
+                image.rgba[i + 3],
+            ]
         };
         // 角落是白纸，中心是黑色矩形，且所有像素不透明。
         assert!(pixel(2, 2)[..3].iter().all(|&c| c > 240));

@@ -5,12 +5,13 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 
 use super::{
-    BackgroundMode, Bounds, ColorMode, ConvertOptions, Drawing, FillColorMode, FillRule, ImageSizeMode, Item,
-    LineWidthMode, Path, PathCmd, Rgb, Shape, StrokeStyle, TextItem, rgb_to_aci,
+    BackgroundMode, Bounds, ColorMode, ConvertOptions, Drawing, FillColorMode, FillRule,
+    ImageSizeMode, Item, LineWidthMode, Path, PathCmd, Rgb, Shape, StrokeStyle, TextItem,
+    rgb_to_aci,
 };
 
 /// 一次 SVG 渲染的结果。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SvgOutput {
     /// 完整的 SVG 文档文本（UTF-8）。
     pub svg: String,
@@ -62,25 +63,48 @@ fn rotate_view(view: View, degrees: f64) -> View {
         max_y = max_y.max(ry);
     }
     let (width, height) = enforce_min_extent(max_x - min_x, max_y - min_y, 0.1);
-    View { min_x, min_y, width, height }
+    View {
+        min_x,
+        min_y,
+        width,
+        height,
+    }
 }
 
 /// 给视图一个最小跨度，但按比例同时放大两边，避免独立设置宽高导致比例失真。
 fn enforce_min_extent(width: f64, height: f64, min: f64) -> (f64, f64) {
-    let width = if width.is_finite() && width > 0.0 { width } else { min };
-    let height = if height.is_finite() && height > 0.0 { height } else { min };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        min
+    };
+    let height = if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        min
+    };
     if width >= min && height >= min {
         return (width, height);
     }
-    let factor = if width <= height { min / width } else { min / height };
+    let factor = if width <= height {
+        min / width
+    } else {
+        min / height
+    };
     (width * factor, height * factor)
 }
 
 fn compute_view(drawing: &Drawing, options: &ConvertOptions) -> (View, bool, (f64, f64)) {
-    let content = drawing.content_bounds().filter(|b| b.width().is_finite() && b.height().is_finite());
+    let content = drawing
+        .content_bounds()
+        .filter(|b| b.width().is_finite() && b.height().is_finite());
     let trimmed_bounds = match content {
         Some(b) => {
-            let mut margin = if options.margin_mm.is_finite() { options.margin_mm.clamp(0.0, 500.0) } else { 0.0 };
+            let mut margin = if options.margin_mm.is_finite() {
+                options.margin_mm.clamp(0.0, 500.0)
+            } else {
+                0.0
+            };
             // 「保留页边的空白」按页面较长边的百分比增加边距，0 表示不使用。
             if options.margin_percent.is_finite() && options.margin_percent > 0.0 {
                 let base = drawing.page_width_mm.max(drawing.page_height_mm).max(0.0);
@@ -95,8 +119,16 @@ fn compute_view(drawing: &Drawing, options: &ConvertOptions) -> (View, bool, (f6
     let page = Bounds::new(0.0, 0.0, page_w, page_h);
     if options.trim {
         if let Some(b) = trimmed_bounds {
-            let raw_width = if b.width().is_finite() { b.width().max(0.0) } else { 0.0 };
-            let raw_height = if b.height().is_finite() { b.height().max(0.0) } else { 0.0 };
+            let raw_width = if b.width().is_finite() {
+                b.width().max(0.0)
+            } else {
+                0.0
+            };
+            let raw_height = if b.height().is_finite() {
+                b.height().max(0.0)
+            } else {
+                0.0
+            };
             let mut width = raw_width;
             let mut height = raw_height;
             // 内容完全退化为一个点时给一个正的基准尺寸，避免零尺寸 viewBox。
@@ -110,7 +142,12 @@ fn compute_view(drawing: &Drawing, options: &ConvertOptions) -> (View, bool, (f6
             let (width, height) = enforce_min_extent(width, height, 0.1);
             // 报告尺寸与实际 viewBox 尺寸一致，均紧贴内容+边距。
             return (
-                View { min_x: b.min_x, min_y: b.min_y, width, height },
+                View {
+                    min_x: b.min_x,
+                    min_y: b.min_y,
+                    width,
+                    height,
+                },
                 true,
                 (width, height),
             );
@@ -118,7 +155,12 @@ fn compute_view(drawing: &Drawing, options: &ConvertOptions) -> (View, bool, (f6
     }
     let dims = (page.width(), page.height());
     (
-        View { min_x: page.min_x, min_y: page.min_y, width: page.width(), height: page.height() },
+        View {
+            min_x: page.min_x,
+            min_y: page.min_y,
+            width: page.width(),
+            height: page.height(),
+        },
         false,
         dims,
     )
@@ -137,7 +179,8 @@ fn map_ink_color(color: Rgb, options: &ConvertOptions) -> Rgb {
         }
         ColorMode::Monochrome => Rgb::BLACK,
     };
-    // 「将白线修改为黑色」是独立于颜色模式的开关（默认开启，与原有行为一致）。
+    // 「将白线修改为黑色」是独立于颜色模式的兼容开关（默认开启，与既有行为与测试一致）；
+    // GUI 在切换为「保持原色」时会同步将 white_line_to_black 置为 false。
     if options.white_line_to_black && color.is_near_white() {
         Rgb::BLACK
     } else {
@@ -189,7 +232,11 @@ fn map_fill_color(color: Rgb, options: &ConvertOptions, ink: bool) -> Rgb {
 }
 
 fn clamp_opacity(opacity: f32) -> f32 {
-    if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 }
+    if opacity.is_finite() {
+        opacity.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
 }
 
 /// 最多保留 3 位小数，并去掉多余的 0；避免输出 `-0`。
@@ -257,7 +304,14 @@ fn format_path(path: &Path) -> String {
                 let _ = write!(d, "L{} {}", fmt_num(x), fmt_num(y));
             }
             PathCmd::QuadTo(cx, cy, x, y) => {
-                let _ = write!(d, "Q{} {} {} {}", fmt_num(cx), fmt_num(cy), fmt_num(x), fmt_num(y));
+                let _ = write!(
+                    d,
+                    "Q{} {} {} {}",
+                    fmt_num(cx),
+                    fmt_num(cy),
+                    fmt_num(x),
+                    fmt_num(y)
+                );
             }
             PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
                 let _ = write!(
@@ -289,14 +343,30 @@ struct Stroke {
 
 /// 把英寸换算为毫米，并限制在合理范围内。
 fn inch_to_mm(inch: f64) -> f64 {
-    let inch = if inch.is_finite() { inch.clamp(0.001, 10.0) } else { 0.01 };
+    let inch = if inch.is_finite() {
+        inch.clamp(0.001, 10.0)
+    } else {
+        0.01
+    };
     (inch * 25.4).max(0.0254)
 }
 
 fn resolve_stroke(stroke: &StrokeStyle, options: &ConvertOptions) -> Option<Stroke> {
-    let scale = if options.line_scale.is_finite() { options.line_scale.clamp(0.05, 20.0) } else { 1.0 };
-    let min_width = if options.min_line_width_mm.is_finite() { options.min_line_width_mm.clamp(0.0, 5.0) } else { 0.0 };
-    let base = if stroke.width_mm.is_finite() { stroke.width_mm.max(0.0) } else { 0.0 };
+    let scale = if options.line_scale.is_finite() {
+        options.line_scale.clamp(0.05, 20.0)
+    } else {
+        1.0
+    };
+    let min_width = if options.min_line_width_mm.is_finite() {
+        options.min_line_width_mm.clamp(0.0, 5.0)
+    } else {
+        0.0
+    };
+    let base = if stroke.width_mm.is_finite() {
+        stroke.width_mm.max(0.0)
+    } else {
+        0.0
+    };
 
     // 各线宽模式下的实际线宽（毫米）。Multiplier 分支与改动前逐字一致，保证默认输出不变。
     let width = match options.line_width_mode {
@@ -312,7 +382,11 @@ fn resolve_stroke(stroke: &StrokeStyle, options: &ConvertOptions) -> Option<Stro
             width
         }
         LineWidthMode::KeepThin => {
-            if base <= 1e-6 { 0.1 } else { base }
+            if base <= 1e-6 {
+                0.1
+            } else {
+                base
+            }
         }
         LineWidthMode::FixedInch => inch_to_mm(options.fixed_width_inch),
         LineWidthMode::Advanced => options
@@ -325,13 +399,26 @@ fn resolve_stroke(stroke: &StrokeStyle, options: &ConvertOptions) -> Option<Stro
         return None;
     }
     // 线宽变化后，虚线也随之等比放大，保持虚线的观感比例。
-    let dash_ratio = if base > 1e-6 { width / base } else { scale.max(0.2) };
+    let dash_ratio = if base > 1e-6 {
+        width / base
+    } else {
+        scale.max(0.2)
+    };
     let dash: Vec<f64> = if stroke.dash_mm.len() >= 2 {
-        stroke.dash_mm.iter().map(|v| (v * dash_ratio).max(0.0)).filter(|v| v.is_finite()).collect()
+        stroke
+            .dash_mm
+            .iter()
+            .map(|v| (v * dash_ratio).max(0.0))
+            .filter(|v| v.is_finite())
+            .collect()
     } else {
         Vec::new()
     };
-    let dash = if dash.len() >= 2 && dash.iter().any(|v| *v > 1e-4) { dash } else { Vec::new() };
+    let dash = if dash.len() >= 2 && dash.iter().any(|v| *v > 1e-4) {
+        dash
+    } else {
+        Vec::new()
+    };
 
     // 高级模式下线颜色也取自 ACI 映射表；其余模式沿用原有颜色处理。
     let color = if options.line_width_mode == LineWidthMode::Advanced {
@@ -350,7 +437,11 @@ fn resolve_stroke(stroke: &StrokeStyle, options: &ConvertOptions) -> Option<Stro
         dash,
         linecap: stroke.linecap.svg_name(),
         linejoin: stroke.linejoin.svg_name(),
-        miter_limit: if stroke.miter_limit.is_finite() { stroke.miter_limit.clamp(1.0, 100.0) } else { 10.0 },
+        miter_limit: if stroke.miter_limit.is_finite() {
+            stroke.miter_limit.clamp(1.0, 100.0)
+        } else {
+            10.0
+        },
     })
 }
 
@@ -378,7 +469,11 @@ fn write_shape(out: &mut String, shape: &Shape, options: &ConvertOptions) {
         // 文字轮廓属于「墨迹」填充，颜色应与线条同等处理；「填充颜色」选项
         // （全部改黑 / ACI 映射）只针对区域填充。否则开启这些选项时文字也会被
         // 改黑或重新映射，甚至与背景同色而看不见。
-        let color = if p.ink { mapped } else { apply_fill_mode(mapped, options) };
+        let color = if p.ink {
+            mapped
+        } else {
+            apply_fill_mode(mapped, options)
+        };
         (color, clamp_opacity(p.opacity))
     });
     match fill {
@@ -394,7 +489,11 @@ fn write_shape(out: &mut String, shape: &Shape, options: &ConvertOptions) {
         _ => out.push_str(" fill=\"none\""),
     }
 
-    if let Some(stroke) = shape.stroke.as_ref().and_then(|s| resolve_stroke(s, options)) {
+    if let Some(stroke) = shape
+        .stroke
+        .as_ref()
+        .and_then(|s| resolve_stroke(s, options))
+    {
         let _ = write!(
             out,
             " stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\"",
@@ -407,7 +506,11 @@ fn write_shape(out: &mut String, shape: &Shape, options: &ConvertOptions) {
             let _ = write!(out, " stroke-opacity=\"{}\"", fmt_opacity(stroke.opacity));
         }
         if stroke.linejoin == "miter" && (stroke.miter_limit - 4.0).abs() > 1e-6 {
-            let _ = write!(out, " stroke-miterlimit=\"{}\"", fmt_num(stroke.miter_limit));
+            let _ = write!(
+                out,
+                " stroke-miterlimit=\"{}\"",
+                fmt_num(stroke.miter_limit)
+            );
         }
         if !stroke.dash.is_empty() {
             out.push_str(" stroke-dasharray=\"");
@@ -464,7 +567,10 @@ fn write_image(out: &mut String, image: &super::ImageItem) {
     if opacity < 0.999 {
         let _ = write!(out, " opacity=\"{}\"", fmt_opacity(opacity));
     }
-    let _ = write!(out, " xlink:href=\"data:image/png;base64,{b64}\" href=\"data:image/png;base64,{b64}\"/>\n");
+    let _ = write!(
+        out,
+        " xlink:href=\"data:image/png;base64,{b64}\" href=\"data:image/png;base64,{b64}\"/>\n"
+    );
 }
 
 /// 收集本次输出用到的裁剪矩形，相同矩形复用同一个 `<clipPath>`。
@@ -526,50 +632,67 @@ fn write_with_clip(
     item_bounds: Option<Bounds>,
     defs: &mut ClipDefs,
     write: impl FnOnce(&mut String),
-) {
+) -> bool {
     let Some(clip) = clip else {
         write(out);
-        return;
+        return true;
     };
     if clip.is_empty() {
-        return;
+        return false;
     }
     if let Some(bounds) = item_bounds {
         if clip.contains_bounds(bounds) {
             write(out);
-            return;
+            return true;
         }
     }
     let id = defs.id_for(clip);
     let _ = writeln!(out, "<g clip-path=\"url(#{id})\">");
     write(out);
     out.push_str("</g>\n");
+    true
 }
 
 /// 把中间场景按选项渲染为 SVG 文本。
 pub fn render_svg(drawing: &Drawing, options: &ConvertOptions) -> SvgOutput {
     let (base_view, trimmed, report_dims) = compute_view(drawing, options);
-    let (view, report_dims) = if options.rotation_deg.is_finite() && options.rotation_deg.abs() > 1e-6 {
-        let rotated = rotate_view(base_view, options.rotation_deg);
-        let dims = (rotated.width, rotated.height);
-        (rotated, dims)
-    } else {
-        (base_view, report_dims)
-    };
+    let (view, report_dims) =
+        if options.rotation_deg.is_finite() && options.rotation_deg.abs() > 1e-6 {
+            let rotated = rotate_view(base_view, options.rotation_deg);
+            let dims = (rotated.width, rotated.height);
+            (rotated, dims)
+        } else {
+            (base_view, report_dims)
+        };
     let raw_scale = match options.image_size_mode {
         ImageSizeMode::DontChange => options.output_scale,
         ImageSizeMode::ScalePercent(percent) => {
-            if percent.is_finite() { percent / 100.0 } else { 1.0 }
+            if percent.is_finite() {
+                percent / 100.0
+            } else {
+                1.0
+            }
         }
         ImageSizeMode::TargetWidthInch(inch) => {
             let target = inch_to_mm(inch);
-            if view.width > 1e-6 { target / view.width } else { 1.0 }
+            if view.width > 1e-6 {
+                target / view.width
+            } else {
+                1.0
+            }
         }
         ImageSizeMode::TargetHeightInch(inch) => {
             let target = inch_to_mm(inch);
-            if view.height > 1e-6 { target / view.height } else { 1.0 }
+            if view.height > 1e-6 {
+                target / view.height
+            } else {
+                1.0
+            }
         }
-        ImageSizeMode::Ratio { wmf_inch, drawing_units } => {
+        ImageSizeMode::Ratio {
+            wmf_inch,
+            drawing_units,
+        } => {
             if wmf_inch.is_finite() && wmf_inch.abs() > 1e-9 && drawing_units.is_finite() {
                 drawing_units / wmf_inch
             } else {
@@ -579,7 +702,11 @@ pub fn render_svg(drawing: &Drawing, options: &ConvertOptions) -> SvgOutput {
     };
     // 所有尺寸模式都只算出一个等比 scale：width/height 必须等于 viewBox 宽高同乘
     // 该系数，保证 `<svg>` 的 width/height 比例与 viewBox 比例严格一致，图形不被拉伸。
-    let scale = if raw_scale.is_finite() { raw_scale.clamp(0.01, 100.0) } else { 1.0 };
+    let scale = if raw_scale.is_finite() {
+        raw_scale.clamp(0.01, 100.0)
+    } else {
+        1.0
+    };
     let width_mm = view.width * scale;
     let height_mm = view.height * scale;
 
@@ -608,26 +735,50 @@ pub fn render_svg(drawing: &Drawing, options: &ConvertOptions) -> SvgOutput {
                     // 「删除不需要的线」：跳过没有填充的退化路径（点或零长度线）。
                     let useless = options.remove_unneeded_lines
                         && is_degenerate(&shape.path)
-                        && shape.fill.map(|p| clamp_opacity(p.opacity) <= 0.0).unwrap_or(true);
-                    if !useless {
-                        write_with_clip(&mut content, shape.clip, shape.bounds(), &mut clip_defs, |out| {
-                            write_shape(out, shape, options);
-                        });
+                        && shape
+                            .fill
+                            .map(|p| clamp_opacity(p.opacity) <= 0.0)
+                            .unwrap_or(true);
+                    if !useless
+                        && write_with_clip(
+                            &mut content,
+                            shape.clip,
+                            shape.bounds(),
+                            &mut clip_defs,
+                            |out| {
+                                write_shape(out, shape, options);
+                            },
+                        )
+                    {
                         shape_count += 1;
                     }
                 }
             }
             Item::Text(text) => {
-                write_with_clip(&mut content, text.clip, Some(text.bounds), &mut clip_defs, |out| {
-                    write_text(out, text, options);
-                });
-                text_count += 1;
+                if write_with_clip(
+                    &mut content,
+                    text.clip,
+                    Some(text.bounds),
+                    &mut clip_defs,
+                    |out| {
+                        write_text(out, text, options);
+                    },
+                ) {
+                    text_count += 1;
+                }
             }
             Item::Image(image) => {
-                write_with_clip(&mut content, image.clip, Some(image.bounds()), &mut clip_defs, |out| {
-                    write_image(out, image);
-                });
-                image_count += 1;
+                if write_with_clip(
+                    &mut content,
+                    image.clip,
+                    Some(image.bounds()),
+                    &mut clip_defs,
+                    |out| {
+                        write_image(out, image);
+                    },
+                ) {
+                    image_count += 1;
+                }
             }
         }
     }
@@ -738,7 +889,11 @@ mod tests {
         };
         let output = render_svg(&stroke_drawing(Rgb::BLACK), &options);
         // 0.01 英寸 = 0.254 毫米，viewBox 单位即毫米。
-        assert!(output.svg.contains("stroke-width=\"0.254\""), "SVG: {}", output.svg);
+        assert!(
+            output.svg.contains("stroke-width=\"0.254\""),
+            "SVG: {}",
+            output.svg
+        );
     }
 
     #[test]
@@ -746,9 +901,16 @@ mod tests {
         let drawing = stroke_drawing(Rgb::WHITE);
         let to_black = render_svg(
             &drawing,
-            &ConvertOptions { white_line_to_black: true, ..Default::default() },
+            &ConvertOptions {
+                white_line_to_black: true,
+                ..Default::default()
+            },
         );
-        assert!(to_black.svg.contains("stroke=\"#000000\""), "SVG: {}", to_black.svg);
+        assert!(
+            to_black.svg.contains("stroke=\"#000000\""),
+            "SVG: {}",
+            to_black.svg
+        );
 
         let kept = render_svg(
             &drawing,
@@ -763,9 +925,17 @@ mod tests {
 
     #[test]
     fn rotation_wraps_content_in_transform_group() {
-        let options = ConvertOptions { trim: false, rotation_deg: 30.0, ..Default::default() };
+        let options = ConvertOptions {
+            trim: false,
+            rotation_deg: 30.0,
+            ..Default::default()
+        };
         let output = render_svg(&stroke_drawing(Rgb::BLACK), &options);
-        assert!(output.svg.contains("transform=\"rotate(30 "), "SVG: {}", output.svg);
+        assert!(
+            output.svg.contains("transform=\"rotate(30 "),
+            "SVG: {}",
+            output.svg
+        );
         assert!(output.svg.contains("</g>"));
     }
 
@@ -775,10 +945,22 @@ mod tests {
         drawing.page_width_mm = 40.0; // 未裁剪时为 40×20 mm
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: false, rotation_deg: 90.0, ..Default::default() },
+            &ConvertOptions {
+                trim: false,
+                rotation_deg: 90.0,
+                ..Default::default()
+            },
         );
-        assert!((output.view_width_mm - 20.0).abs() < 1e-6, "实际 {} mm", output.view_width_mm);
-        assert!((output.view_height_mm - 40.0).abs() < 1e-6, "实际 {} mm", output.view_height_mm);
+        assert!(
+            (output.view_width_mm - 20.0).abs() < 1e-6,
+            "实际 {} mm",
+            output.view_width_mm
+        );
+        assert!(
+            (output.view_height_mm - 40.0).abs() < 1e-6,
+            "实际 {} mm",
+            output.view_height_mm
+        );
         assert!(output.svg.contains("transform=\"rotate(90 "));
     }
 
@@ -789,14 +971,28 @@ mod tests {
             (ImageSizeMode::DontChange, 20.0),
             (ImageSizeMode::ScalePercent(50.0), 10.0),
             (ImageSizeMode::TargetWidthInch(1.0), 25.4),
-            (ImageSizeMode::Ratio { wmf_inch: 1.0, drawing_units: 2.0 }, 40.0),
+            (
+                ImageSizeMode::Ratio {
+                    wmf_inch: 1.0,
+                    drawing_units: 2.0,
+                },
+                40.0,
+            ),
         ];
         for (mode, expected) in cases {
             let output = render_svg(
                 &drawing,
-                &ConvertOptions { trim: false, image_size_mode: mode, ..Default::default() },
+                &ConvertOptions {
+                    trim: false,
+                    image_size_mode: mode,
+                    ..Default::default()
+                },
             );
-            assert!((output.width_mm - expected).abs() < 1e-6, "期望 {expected} mm，实际 {} mm", output.width_mm);
+            assert!(
+                (output.width_mm - expected).abs() < 1e-6,
+                "期望 {expected} mm，实际 {} mm",
+                output.width_mm
+            );
         }
     }
 
@@ -814,10 +1010,17 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(all_black.svg.contains("fill=\"#000000\""), "SVG: {}", all_black.svg);
+        assert!(
+            all_black.svg.contains("fill=\"#000000\""),
+            "SVG: {}",
+            all_black.svg
+        );
         let kept = render_svg(
             &drawing,
-            &ConvertOptions { trim: false, ..Default::default() },
+            &ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
         );
         assert!(kept.svg.contains("fill=\"#ffffff\""), "SVG: {}", kept.svg);
     }
@@ -841,9 +1044,15 @@ mod tests {
     fn default_options_keep_original_rendering() {
         let output = render_svg(&stroke_drawing(Rgb::BLACK), &ConvertOptions::default());
         assert!(!output.svg.contains("<g "), "默认不应插入旋转组");
-        assert!(output.svg.contains("stroke-width=\"0.1\""), "默认线宽应保持原值");
+        assert!(
+            output.svg.contains("stroke-width=\"0.1\""),
+            "默认线宽应保持原值"
+        );
         assert!(output.svg.contains("stroke=\"#000000\""));
-        assert!((output.width_mm - 12.1).abs() < 1e-6, "默认裁剪后宽度应为 12.1 mm");
+        assert!(
+            (output.width_mm - 12.1).abs() < 1e-6,
+            "默认裁剪后宽度应为 12.1 mm"
+        );
     }
 
     #[test]
@@ -859,14 +1068,22 @@ mod tests {
             shape.fill = Some(crate::converter::Paint::ink(Rgb::new(0, 0, 255)));
         }
         let out = render_svg(&drawing, &options);
-        assert!(out.svg.contains("fill=\"#0000ff\""), "文字墨迹颜色应保留：{}", out.svg);
+        assert!(
+            out.svg.contains("fill=\"#0000ff\""),
+            "文字墨迹颜色应保留：{}",
+            out.svg
+        );
 
         // 普通区域填充仍按选项改黑。
         if let Item::Shape(shape) = &mut drawing.items[0] {
             shape.fill = Some(crate::converter::Paint::solid(Rgb::WHITE));
         }
         let out = render_svg(&drawing, &options);
-        assert!(out.svg.contains("fill=\"#000000\""), "区域填充应改为黑色：{}", out.svg);
+        assert!(
+            out.svg.contains("fill=\"#000000\""),
+            "区域填充应改为黑色：{}",
+            out.svg
+        );
     }
 
     #[test]
@@ -892,17 +1109,39 @@ mod tests {
             fallback_texts: 1,
         };
         // 颜色模式保留原色，确认 <text> 自带字体族、字号与颜色。
-        let options = ConvertOptions { trim: false, color_mode: ColorMode::Preserve, ..Default::default() };
+        let options = ConvertOptions {
+            trim: false,
+            color_mode: ColorMode::Preserve,
+            ..Default::default()
+        };
         let output = render_svg(&drawing, &options);
         assert!(
-            output.svg.contains("font-family=\"Microsoft YaHei, DengXian, SimHei, sans-serif\""),
+            output
+                .svg
+                .contains("font-family=\"Microsoft YaHei, DengXian, SimHei, sans-serif\""),
             "SVG: {}",
             output.svg
         );
-        assert!(output.svg.contains("font-size=\"12\""), "SVG: {}", output.svg);
-        assert!(output.svg.contains("fill=\"#ff0000\""), "SVG: {}", output.svg);
-        assert!(output.svg.contains("font-weight=\"bold\""), "SVG: {}", output.svg);
-        assert!(output.svg.contains("matrix(1 0 0 1 5 15)"), "SVG: {}", output.svg);
+        assert!(
+            output.svg.contains("font-size=\"12\""),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            output.svg.contains("fill=\"#ff0000\""),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            output.svg.contains("font-weight=\"bold\""),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            output.svg.contains("matrix(1 0 0 1 5 15)"),
+            "SVG: {}",
+            output.svg
+        );
         assert_eq!(output.text_count, 1);
     }
 
@@ -929,8 +1168,18 @@ mod tests {
             fallback_texts: 1,
         };
         // 默认「白色转黑」下，白色文字在白底上不能保持白色。
-        let output = render_svg(&drawing, &ConvertOptions { trim: false, ..Default::default() });
-        assert!(output.svg.contains("fill=\"#000000\""), "SVG: {}", output.svg);
+        let output = render_svg(
+            &drawing,
+            &ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
+        );
+        assert!(
+            output.svg.contains("fill=\"#000000\""),
+            "SVG: {}",
+            output.svg
+        );
     }
 
     // ---- 宽高比保持 ----
@@ -968,12 +1217,21 @@ mod tests {
             .expect("应生成 <svg> 根元素");
         let attr = |name: &str| -> String {
             let needle = format!("{name}=\"");
-            let rest = tag.split_once(&needle).unwrap_or_else(|| panic!("缺少 {name} 属性：{tag}")).1;
+            let rest = tag
+                .split_once(&needle)
+                .unwrap_or_else(|| panic!("缺少 {name} 属性：{tag}"))
+                .1;
             rest.split_once('"').unwrap().0.to_string()
         };
         let width = attr("width").trim_end_matches("mm").parse::<f64>().unwrap();
-        let height = attr("height").trim_end_matches("mm").parse::<f64>().unwrap();
-        let nums: Vec<f64> = attr("viewBox").split_whitespace().map(|s| s.parse::<f64>().unwrap()).collect();
+        let height = attr("height")
+            .trim_end_matches("mm")
+            .parse::<f64>()
+            .unwrap();
+        let nums: Vec<f64> = attr("viewBox")
+            .split_whitespace()
+            .map(|s| s.parse::<f64>().unwrap())
+            .collect();
         assert_eq!(nums.len(), 4, "viewBox 应有 4 个数字");
         (width, height, nums[2], nums[3])
     }
@@ -993,9 +1251,18 @@ mod tests {
     #[test]
     fn svg_width_height_match_viewbox_without_trim() {
         let drawing = aspect_drawing();
-        let output = render_svg(&drawing, &ConvertOptions { trim: false, ..Default::default() });
+        let output = render_svg(
+            &drawing,
+            &ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
+        );
         let (width, height, view_width, view_height) = svg_dims(&output.svg);
-        assert!((width / height - 1.5).abs() < 1e-6, "输出应保持 3:2，实际 {width}×{height}");
+        assert!(
+            (width / height - 1.5).abs() < 1e-6,
+            "输出应保持 3:2，实际 {width}×{height}"
+        );
         assert!((view_width / view_height - 1.5).abs() < 1e-6);
         assert!((width - 120.0).abs() < 1e-6 && (height - 80.0).abs() < 1e-6);
         assert_aspect_consistent(&output);
@@ -1028,7 +1295,11 @@ mod tests {
         };
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
         assert!(
             (output.width_mm / output.height_mm - 548.07 / 231.93).abs() < 1e-6,
@@ -1045,7 +1316,11 @@ mod tests {
         // 无边距裁剪：viewBox 仍为 120×80，比例保持 3:2。
         let no_margin = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
         assert!(no_margin.trimmed);
         assert!((no_margin.view_width_mm / no_margin.view_height_mm - 1.5).abs() < 1e-6);
@@ -1055,7 +1330,11 @@ mod tests {
         // 不再按页面 3:2 扩展补回空白。
         let with_margin = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 2.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 2.0,
+                ..Default::default()
+            },
         );
         let (mw, mh, mvw, mvh) = svg_dims(&with_margin.svg);
         assert!((mvw - 124.0).abs() < 1e-3 && (mvh - 84.0).abs() < 1e-3);
@@ -1095,21 +1374,49 @@ mod tests {
         };
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
         assert!(output.trimmed);
-        assert!((output.width_mm - 100.0).abs() < 1e-6, "实际宽度 {} mm", output.width_mm);
-        assert!((output.height_mm - 50.0).abs() < 1e-6, "实际高度 {} mm", output.height_mm);
+        assert!(
+            (output.width_mm - 100.0).abs() < 1e-6,
+            "实际宽度 {} mm",
+            output.width_mm
+        );
+        assert!(
+            (output.height_mm - 50.0).abs() < 1e-6,
+            "实际高度 {} mm",
+            output.height_mm
+        );
         assert!((output.width_mm / output.height_mm - 2.0).abs() < 1e-6);
         assert!((output.view_width_mm - 100.0).abs() < 1e-6);
         assert!((output.view_height_mm - 50.0).abs() < 1e-6);
         // viewBox 紧贴内容：min_x/min_y 为内容左上，宽高等于内容尺寸。
-        let tag = output.svg.lines().find(|l| l.trim_start().starts_with("<svg ")).unwrap();
-        let vb = tag.split_once("viewBox=\"").unwrap().1.split_once('"').unwrap().0;
+        let tag = output
+            .svg
+            .lines()
+            .find(|l| l.trim_start().starts_with("<svg "))
+            .unwrap();
+        let vb = tag
+            .split_once("viewBox=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
         let nums: Vec<f64> = vb.split_whitespace().map(|s| s.parse().unwrap()).collect();
         assert_eq!(nums.len(), 4);
-        assert!((nums[0] - 10.0).abs() < 1e-3 && (nums[1] - 20.0).abs() < 1e-3, "viewBox 起点应紧贴内容：{vb}");
-        assert!((nums[2] - 100.0).abs() < 1e-3 && (nums[3] - 50.0).abs() < 1e-3, "viewBox 尺寸应紧贴内容：{vb}");
+        assert!(
+            (nums[0] - 10.0).abs() < 1e-3 && (nums[1] - 20.0).abs() < 1e-3,
+            "viewBox 起点应紧贴内容：{vb}"
+        );
+        assert!(
+            (nums[2] - 100.0).abs() < 1e-3 && (nums[3] - 50.0).abs() < 1e-3,
+            "viewBox 尺寸应紧贴内容：{vb}"
+        );
         let (w, h, vw, vh) = svg_dims(&output.svg);
         assert!((w / h - 2.0).abs() < 1e-3 && (vw / vh - 2.0).abs() < 1e-3);
         assert_aspect_consistent(&output);
@@ -1123,12 +1430,19 @@ mod tests {
             ImageSizeMode::ScalePercent(50.0),
             ImageSizeMode::TargetWidthInch(3.0),
             ImageSizeMode::TargetHeightInch(2.0),
-            ImageSizeMode::Ratio { wmf_inch: 1.0, drawing_units: 2.0 },
+            ImageSizeMode::Ratio {
+                wmf_inch: 1.0,
+                drawing_units: 2.0,
+            },
         ];
         for mode in modes {
             let output = render_svg(
                 &drawing,
-                &ConvertOptions { trim: false, image_size_mode: mode, ..Default::default() },
+                &ConvertOptions {
+                    trim: false,
+                    image_size_mode: mode,
+                    ..Default::default()
+                },
             );
             // 任一尺寸模式都只做等比缩放，3:2 不应改变。
             assert!(
@@ -1146,11 +1460,23 @@ mod tests {
         let drawing = aspect_drawing();
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: false, rotation_deg: 15.0, ..Default::default() },
+            &ConvertOptions {
+                trim: false,
+                rotation_deg: 15.0,
+                ..Default::default()
+            },
         );
         // 旋转只生成 rotate() 刚体变换，不能掺入非等比 scale()。
-        assert!(output.svg.contains("transform=\"rotate(15 "), "SVG: {}", output.svg);
-        assert!(!output.svg.contains("scale("), "不应出现缩放变换：{}", output.svg);
+        assert!(
+            output.svg.contains("transform=\"rotate(15 "),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            !output.svg.contains("scale("),
+            "不应出现缩放变换：{}",
+            output.svg
+        );
         // viewBox 扩展为旋转后外接矩形：w' = W·cos+H·sin，h' = W·sin+H·cos。
         let theta = 15.0_f64.to_radians();
         let expected_w = 120.0 * theta.cos() + 80.0 * theta.sin();
@@ -1186,11 +1512,21 @@ mod tests {
         // 内容 0.05×10，比例 0.005；短边不足最小跨度 0.1，等比放大两轴到 0.1×20。
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
         let (w, h, vw, vh) = svg_dims(&output.svg);
-        assert!((vw - 0.1).abs() < 1e-3 && (vh - 20.0).abs() < 1e-3, "实际 viewBox {vw}×{vh}");
-        assert!((output.view_width_mm - 0.1).abs() < 1e-6 && (output.view_height_mm - 20.0).abs() < 1e-6);
+        assert!(
+            (vw - 0.1).abs() < 1e-3 && (vh - 20.0).abs() < 1e-3,
+            "实际 viewBox {vw}×{vh}"
+        );
+        assert!(
+            (output.view_width_mm - 0.1).abs() < 1e-6
+                && (output.view_height_mm - 20.0).abs() < 1e-6
+        );
         // 等比放大后仍保持内容原始宽高比 0.05/10 = 0.005。
         assert!((output.width_mm / output.height_mm - 0.005).abs() < 1e-6);
         assert!((w / h - 0.005).abs() < 1e-3);
@@ -1224,20 +1560,48 @@ mod tests {
         };
         let output = render_svg(
             &drawing,
-            &ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
         assert!(output.trimmed);
-        assert!((output.width_mm - 20.0).abs() < 1e-6, "实际宽度 {} mm", output.width_mm);
-        assert!((output.height_mm - 10.0).abs() < 1e-6, "实际高度 {} mm", output.height_mm);
+        assert!(
+            (output.width_mm - 20.0).abs() < 1e-6,
+            "实际宽度 {} mm",
+            output.width_mm
+        );
+        assert!(
+            (output.height_mm - 10.0).abs() < 1e-6,
+            "实际高度 {} mm",
+            output.height_mm
+        );
         assert!((output.view_width_mm - 20.0).abs() < 1e-6);
         assert!((output.view_height_mm - 10.0).abs() < 1e-6);
         assert!((output.width_mm / output.height_mm - 2.0).abs() < 1e-6);
-        let tag = output.svg.lines().find(|l| l.trim_start().starts_with("<svg ")).unwrap();
-        let vb = tag.split_once("viewBox=\"").unwrap().1.split_once('"').unwrap().0;
+        let tag = output
+            .svg
+            .lines()
+            .find(|l| l.trim_start().starts_with("<svg "))
+            .unwrap();
+        let vb = tag
+            .split_once("viewBox=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
         let nums: Vec<f64> = vb.split_whitespace().map(|s| s.parse().unwrap()).collect();
         assert_eq!(nums.len(), 4);
-        assert!((nums[0] - 50.0).abs() < 1e-3 && (nums[1] - 35.0).abs() < 1e-3, "viewBox 应紧贴内容左上：{vb}");
-        assert!((nums[2] - 20.0).abs() < 1e-3 && (nums[3] - 10.0).abs() < 1e-3, "viewBox 应等于内容尺寸：{vb}");
+        assert!(
+            (nums[0] - 50.0).abs() < 1e-3 && (nums[1] - 35.0).abs() < 1e-3,
+            "viewBox 应紧贴内容左上：{vb}"
+        );
+        assert!(
+            (nums[2] - 20.0).abs() < 1e-3 && (nums[3] - 10.0).abs() < 1e-3,
+            "viewBox 应等于内容尺寸：{vb}"
+        );
         assert_aspect_consistent(&output);
     }
 }

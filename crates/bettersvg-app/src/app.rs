@@ -12,18 +12,18 @@ use std::time::{Duration, Instant};
 use bettersvg::clipboard;
 use bettersvg::converter::svg::SvgOutput;
 use bettersvg::converter::{
-    BackgroundMode, ColorMode, ConvertOptions, Drawing, FillColorMode, ImageSizeMode, LineWidthMode, Rgb, SourceKind,
-    render_svg,
+    BackgroundMode, ColorMode, ConvertOptions, Drawing, FillColorMode, ImageSizeMode,
+    LineWidthMode, Rgb, SourceKind, render_svg,
 };
 use cpui::{
-    Align, App, Bitmap, Color, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Place, Rect, Scrollbar,
-    Sizing, Style, Ui, Window,
+    Align, App, Bitmap, Color, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Place,
+    Rect, Scrollbar, Sizing, Style, Ui, Window,
 };
 
 use crate::model::{
-    AutoConvertDecision, LoadOutcome, ParsedDoc, PREVIEW_MAX_SIDE, ViewState, auto_convert_decision,
-    collect_warnings, color_mode_hint, embedded_png_dims, format_bytes, inch_text, length_text,
-    options_differ_from_default, round2, summarize_formats,
+    AutoConvertDecision, LoadOutcome, PREVIEW_MAX_SIDE, ParsedDoc, ViewState,
+    auto_convert_decision, collect_warnings, color_mode_hint, embedded_png_dims, format_bytes,
+    inch_text, length_text, options_differ_from_default, round2, summarize_formats,
 };
 use crate::render::{PreviewImage, rasterize_svg_rgba};
 use crate::settings::{self, Settings};
@@ -183,7 +183,11 @@ fn section_card(
 /// 高级弹窗内的分组卡片：与左侧常规卡片相同的浅底、细边框、圆角与内边距。
 fn option_card(ui: &mut Ui<'_>, body: impl FnOnce(&mut Ui<'_>)) {
     let t = ui.theme();
-    let fill = if t.is_dark() { t.surface.mix(t.muted, 0.4) } else { CARD_BG };
+    let fill = if t.is_dark() {
+        t.surface.mix(t.muted, 0.4)
+    } else {
+        CARD_BG
+    };
     let border = t.border;
     let style = Style::column()
         .w_fill()
@@ -207,7 +211,10 @@ fn info_row(ui: &mut Ui<'_>, label: &str, value: impl Into<String>) {
     ui.row().w_fill().gap(6).items_start().children(|ui| {
         // 固定标签宽度，让多行信息的取值右对齐成一列；标签 11px、取值 12px，紧凑排布。
         ui.text(label.to_owned()).text_size(10.0).muted().w(44);
-        ui.text(value.into()).text_size(11.0).w_fill().text_align(Align::End);
+        ui.text(value.into())
+            .text_size(11.0)
+            .w_fill()
+            .text_align(Align::End);
     });
 }
 
@@ -224,11 +231,19 @@ fn slider_row(
 ) -> bool {
     let mut changed = false;
     ui.column().w_fill().gap(3).children(|ui| {
-        ui.row().w_fill().justify_between().items_center().children(|ui| {
-            ui.text(title.to_owned()).text_size(12.0);
-            ui.text(display).text_size(11.0).muted();
-        });
-        changed = ui.slider(value, range).step(step).disabled(disabled).changed();
+        ui.row()
+            .w_fill()
+            .justify_between()
+            .items_center()
+            .children(|ui| {
+                ui.text(title.to_owned()).text_size(12.0);
+                ui.text(display).text_size(11.0).muted();
+            });
+        changed = ui
+            .slider(value, range)
+            .step(step)
+            .disabled(disabled)
+            .changed();
     });
     changed
 }
@@ -237,12 +252,14 @@ fn slider_row(
 fn color_swatch(ui: &mut Ui<'_>, rgb: Rgb, width: f32) {
     let color = cpui_color(rgb);
     let border = ui.theme().border;
-    ui.canvas(width, 14.0).pointer_events_none().paint(move |p| {
-        let (w, h) = p.size();
-        p.rounded(Rect::new(0.0, 0.0, w, h), 2.0, border);
-        let inner = Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
-        p.rounded(inner, 1.0, color);
-    });
+    ui.canvas(width, 14.0)
+        .pointer_events_none()
+        .paint(move |p| {
+            let (w, h) = p.size();
+            p.rounded(Rect::new(0.0, 0.0, w, h), 2.0, border);
+            let inner = Rect::new(1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0));
+            p.rounded(inner, 1.0, color);
+        });
 }
 
 /// 后台线程送回界面线程的事件。
@@ -263,6 +280,9 @@ pub enum BgEvent {
         output: SvgOutput,
         preview: Result<PreviewImage, String>,
         elapsed_ms: f64,
+    },
+    UpdateChecked {
+        result: Result<crate::updater::UpdateCheckResult, String>,
     },
 }
 
@@ -292,8 +312,12 @@ struct AdvancedDraft {
 
 /// 高级选项弹窗的尺寸：随窗口适配，四周留出边距并设置上限。
 fn advanced_panel_size(win_w: f32, win_h: f32) -> (f32, f32) {
-    let w = (win_w - 2.0 * ADVANCED_MARGIN).max(120.0).min(ADVANCED_MAX_W);
-    let h = (win_h - 2.0 * ADVANCED_MARGIN).max(140.0).min(ADVANCED_MAX_H);
+    let w = (win_w - 2.0 * ADVANCED_MARGIN)
+        .max(120.0)
+        .min(ADVANCED_MAX_W);
+    let h = (win_h - 2.0 * ADVANCED_MARGIN)
+        .max(140.0)
+        .min(ADVANCED_MAX_H);
     (w, h)
 }
 
@@ -352,6 +376,10 @@ pub struct BetterSvgApp {
     settings_path: PathBuf,
     settings_dirty: bool,
     settings_due: Option<Instant>,
+
+    // 检查更新状态
+    checking_update: bool,
+    update_status: Option<String>,
 }
 
 impl BetterSvgApp {
@@ -371,7 +399,9 @@ impl BetterSvgApp {
             output: None,
             preview: None,
             preview_error: None,
-            state: ViewState::Loading { label: "正在读取剪贴板…".into() },
+            state: ViewState::Loading {
+                label: "正在读取剪贴板…".into(),
+            },
             status: "就绪".into(),
             render_elapsed_ms: None,
             tx,
@@ -393,6 +423,8 @@ impl BetterSvgApp {
             settings_path: settings::default_settings_path(),
             settings_dirty: false,
             settings_due: None,
+            checking_update: false,
+            update_status: None,
         }
     }
 
@@ -425,10 +457,10 @@ impl BetterSvgApp {
                 self.settings_due = None;
             }
             Err(err) => {
-                // 写盘失败不阻塞使用：提示一次并清除脏标记，避免每个周期反复报错。
-                self.settings_dirty = false;
-                self.settings_due = None;
-                self.status = format!("无法保存默认选项：{err}");
+                // 保留脏标记并退避重试（5 秒后），避免临时锁文件导致变更静默丢失。
+                self.settings_dirty = true;
+                self.settings_due = Some(Instant::now() + Duration::from_secs(5));
+                self.status = format!("无法保存默认选项（稍后重试）：{err}");
             }
         }
     }
@@ -491,7 +523,8 @@ impl BetterSvgApp {
                     }
                     match result {
                         Ok(doc) => {
-                            let summary = format!("已打开 {name}（{}）", format_bytes(doc.byte_len));
+                            let summary =
+                                format!("已打开 {name}（{}）", format_bytes(doc.byte_len));
                             self.install_doc(ui, doc, summary);
                         }
                         Err(message) => {
@@ -523,7 +556,8 @@ impl BetterSvgApp {
                     self.output = Some(output);
                     self.render_elapsed_ms = Some(elapsed_ms);
                     match preview {
-                        Ok(image) => match Bitmap::from_rgba(image.width, image.height, image.rgba) {
+                        Ok(image) => match Bitmap::from_rgba(image.width, image.height, image.rgba)
+                        {
                             Some(bitmap) => {
                                 self.preview = Some(bitmap);
                                 self.preview_error = None;
@@ -543,22 +577,72 @@ impl BetterSvgApp {
                         self.state = ViewState::Ready;
                     }
                     if let Some(trigger_sequence) = self.pending_auto_copy.take() {
-                        let svg = self.output.as_ref().map(|o| o.svg.clone()).unwrap_or_default();
-                        self.finish_auto_copy(ui, trigger_sequence, &svg);
+                        if self.preview_error.is_some() {
+                            self.record_failed_sequence(trigger_sequence);
+                            self.status = "预览生成失败，已跳过自动写回剪贴板".into();
+                        } else {
+                            let svg = self
+                                .output
+                                .as_ref()
+                                .map(|o| o.svg.clone())
+                                .unwrap_or_default();
+                            self.finish_auto_copy(ui, trigger_sequence, &svg);
+                        }
+                    }
+                }
+                BgEvent::UpdateChecked { result } => {
+                    self.checking_update = false;
+                    match result {
+                        Ok(crate::updater::UpdateCheckResult::UpToDate { current }) => {
+                            let msg = format!("已是最新版本（v{current}）");
+                            self.update_status = Some(msg.clone());
+                            self.status = msg;
+                        }
+                        Ok(crate::updater::UpdateCheckResult::Available {
+                            current,
+                            latest,
+                            url,
+                        }) => {
+                            let msg = format!("发现新版本 {latest}（当前 v{current}）：{url}");
+                            self.update_status = Some(msg.clone());
+                            self.status = msg;
+                            ui.toast(format!("发现新版本 {latest}")).success();
+                        }
+                        Err(err) => {
+                            let msg = format!("检查更新失败：{err}");
+                            self.update_status = Some(msg.clone());
+                            self.status = msg;
+                        }
                     }
                 }
             }
         }
     }
 
-    fn spawn_render(&self, rev: u64, drawing: Arc<Drawing>, options: ConvertOptions, ui: &mut Ui<'_>) {
+    fn spawn_render(
+        &self,
+        rev: u64,
+        drawing: Arc<Drawing>,
+        options: ConvertOptions,
+        ui: &mut Ui<'_>,
+    ) {
         let tx = self.tx.clone();
         let waker: cpui::Waker = ui.waker();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let output = render_svg(drawing.as_ref(), &options);
-            let preview = rasterize_svg_rgba(&output.svg, PREVIEW_MAX_SIDE);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let output = render_svg(drawing.as_ref(), &options);
+                let preview = rasterize_svg_rgba(&output.svg, PREVIEW_MAX_SIDE);
+                (output, preview)
+            }));
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let (output, preview) = match outcome {
+                Ok(pair) => pair,
+                Err(_) => (
+                    SvgOutput::default(),
+                    Err("后台渲染发生异常，已中止本次预览".into()),
+                ),
+            };
             let _ = tx.send(BgEvent::RenderDone {
                 rev,
                 output,
@@ -626,12 +710,14 @@ impl BetterSvgApp {
                 self.last_sequence = new_sequence;
                 self.own_sequence = Some(new_sequence);
                 self.status = "已自动转换并写入剪贴板，可直接在 Word 或 OnlyOffice 中粘贴".into();
-                ui.toast("已自动转换并写入剪贴板，可在 Word 或 OnlyOffice 中直接粘贴").success();
+                ui.toast("已自动转换并写入剪贴板，可在 Word 或 OnlyOffice 中直接粘贴")
+                    .success();
             }
             Err(message) => {
                 self.record_failed_sequence(trigger_sequence);
                 self.status = format!("自动转换写回剪贴板失败：{message}（剪贴板保持原内容）");
-                ui.toast(format!("自动转换写回剪贴板失败：{message}")).danger();
+                ui.toast(format!("自动转换写回剪贴板失败：{message}"))
+                    .danger();
             }
         }
     }
@@ -664,7 +750,9 @@ impl BetterSvgApp {
         self.preview = None;
         self.preview_error = None;
         self.render_elapsed_ms = None;
-        self.state = ViewState::Loading { label: "正在生成预览…".into() };
+        self.state = ViewState::Loading {
+            label: "正在生成预览…".into(),
+        };
         self.status = status;
         self.rendering = false;
         self.pending_render = None;
@@ -709,7 +797,9 @@ impl BetterSvgApp {
         // 新的剪贴板读取会让之前尚未写回的自动转换失效。
         self.pending_auto_copy = None;
         let from_watch = trigger_sequence.is_some();
-        self.state = ViewState::Loading { label: "正在读取剪贴板…".into() };
+        self.state = ViewState::Loading {
+            label: "正在读取剪贴板…".into(),
+        };
         self.status = if from_watch {
             "检测到剪贴板变化，正在读取…".into()
         } else {
@@ -718,9 +808,27 @@ impl BetterSvgApp {
         let tx = self.tx.clone();
         let waker: cpui::Waker = ui.waker();
         std::thread::spawn(move || {
-            let snapshot = clipboard::read_clipboard();
-            let sequence = snapshot.sequence;
-            let outcome = crate::model::outcome_from_snapshot(snapshot);
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let snapshot = clipboard::read_clipboard();
+                let sequence = snapshot.sequence;
+                if let Some(expected) = trigger_sequence
+                    && sequence != expected
+                {
+                    return (
+                        sequence,
+                        LoadOutcome::Busy("剪贴板在读取期间已变化，将等待下次变化重试".into()),
+                    );
+                }
+                let outcome = crate::model::outcome_from_snapshot(snapshot);
+                (sequence, outcome)
+            }));
+            let (sequence, outcome) = match res {
+                Ok(pair) => pair,
+                Err(_) => (
+                    trigger_sequence.unwrap_or(0),
+                    LoadOutcome::Error("读取剪贴板时发生异常".into()),
+                ),
+            };
             let _ = tx.send(BgEvent::ClipboardLoaded {
                 rev,
                 outcome,
@@ -740,9 +848,19 @@ impl BetterSvgApp {
     ) {
         match outcome {
             LoadOutcome::Doc(doc) => {
-                let summary = format!("已从剪贴板读取 {}（{}）", doc.drawing.source.label(), format_bytes(doc.byte_len));
-                let decision =
-                    auto_convert_decision(self.auto_convert, from_watch, true, sequence, self.own_sequence, &self.failed_sequences);
+                let summary = format!(
+                    "已从剪贴板读取 {}（{}）",
+                    doc.drawing.source.label(),
+                    format_bytes(doc.byte_len)
+                );
+                let decision = auto_convert_decision(
+                    self.auto_convert,
+                    from_watch,
+                    true,
+                    sequence,
+                    self.own_sequence,
+                    &self.failed_sequences,
+                );
                 self.install_doc(ui, doc, summary);
                 self.last_sequence = sequence;
                 if decision == AutoConvertDecision::Trigger {
@@ -753,7 +871,10 @@ impl BetterSvgApp {
             }
             LoadOutcome::Empty { formats } => {
                 self.clear_doc_keep_rev();
-                self.state = ViewState::Empty { hint: None, formats };
+                self.state = ViewState::Empty {
+                    hint: None,
+                    formats,
+                };
                 self.status = "剪贴板里没有可转换的图形".into();
                 self.last_sequence = sequence;
             }
@@ -792,7 +913,9 @@ impl BetterSvgApp {
                     self.state = if self.doc.is_some() && self.output.is_some() {
                         ViewState::Ready
                     } else {
-                        ViewState::Loading { label: "正在重试读取剪贴板…".into() }
+                        ViewState::Loading {
+                            label: "正在重试读取剪贴板…".into(),
+                        }
                     };
                 } else if self.doc.is_some() && self.output.is_some() {
                     self.state = ViewState::Ready;
@@ -848,10 +971,19 @@ impl BetterSvgApp {
         let waker: cpui::Waker = ui.waker();
         let open_path = path;
         std::thread::spawn(move || {
-            let result = (|| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let meta =
+                    std::fs::metadata(&open_path).map_err(|e| format!("无法读取文件信息：{e}"))?;
+                if meta.len() > crate::model::MAX_INPUT_FILE_BYTES {
+                    return Err(format!(
+                        "文件过大（超过 {} MB 上限）",
+                        crate::model::MAX_INPUT_FILE_BYTES / (1024 * 1024)
+                    ));
+                }
                 let bytes = std::fs::read(&open_path).map_err(|e| format!("读取文件失败：{e}"))?;
                 crate::model::parse_file_bytes(&open_path, &bytes)
-            })();
+            }))
+            .unwrap_or_else(|_| Err("解析文件时发生内部异常".into()));
             let _ = tx.send(BgEvent::FileLoaded {
                 rev,
                 name: display_name,
@@ -964,7 +1096,8 @@ impl BetterSvgApp {
                 self.last_sequence = sequence;
                 self.own_sequence = Some(sequence);
                 self.status = "已复制 SVG，可在 Word 或 OnlyOffice 中按 Ctrl+V 粘贴为矢量图".into();
-                ui.toast("已复制 SVG，可在 Word 或 OnlyOffice 中粘贴为矢量图").success();
+                ui.toast("已复制 SVG，可在 Word 或 OnlyOffice 中粘贴为矢量图")
+                    .success();
             }
             Err(message) => {
                 self.status = format!("复制失败：{message}");
@@ -1347,15 +1480,16 @@ impl BetterSvgApp {
         };
         ui.container(container).children(|ui| {
             // 固定标题栏：滚动常规选项时标题始终可见。
-            ui.container(Style::row().w_fill().px(10).py(7).gap(6).items_center()).children(|ui| {
-                ui.canvas(3.0, 13.0).pointer_events_none().paint(|p| {
-                    let (w, h) = p.size();
-                    p.rounded(Rect::new(0.0, 0.0, w, h), 1.5, ACCENT);
+            ui.container(Style::row().w_fill().px(10).py(7).gap(6).items_center())
+                .children(|ui| {
+                    ui.canvas(3.0, 13.0).pointer_events_none().paint(|p| {
+                        let (w, h) = p.size();
+                        p.rounded(Rect::new(0.0, 0.0, w, h), 1.5, ACCENT);
+                    });
+                    ui.text("常规选项").text_size(13.0).font_semibold();
+                    ui.spacer();
+                    ui.text("自动保存默认值").text_size(11.0).muted();
                 });
-                ui.text("常规选项").text_size(13.0).font_semibold();
-                ui.spacer();
-                ui.text("自动保存默认值").text_size(11.0).muted();
-            });
             ui.separator();
             ui.scroll()
                 .w_fill()
@@ -1373,21 +1507,22 @@ impl BetterSvgApp {
                 });
             ui.separator();
             // 高级选项唯一入口：固定在常规选项下方，滚动时也始终可见。
-            ui.container(Style::column().w_fill().p(8).gap(4)).children(|ui| {
-                if ui
-                    .button("高级选项…")
-                    .icon(IconName::Settings)
-                    .outline()
-                    .w_fill()
-                    .tooltip("页边距、线宽数值、图像尺寸、ACI 颜色 / 线宽映射与恢复默认")
-                    .clicked()
-                {
-                    self.open_advanced_dialog(ui);
-                }
-                ui.text("线宽数值、图像尺寸、ACI 颜色映射与恢复默认")
-                    .text_size(10.0)
-                    .muted();
-            });
+            ui.container(Style::column().w_fill().p(8).gap(4))
+                .children(|ui| {
+                    if ui
+                        .button("高级选项…")
+                        .icon(IconName::Settings)
+                        .outline()
+                        .w_fill()
+                        .tooltip("页边距、线宽数值、图像尺寸、ACI 颜色 / 线宽映射与恢复默认")
+                        .clicked()
+                    {
+                        self.open_advanced_dialog(ui);
+                    }
+                    ui.text("线宽数值、图像尺寸、ACI 颜色映射与恢复默认")
+                        .text_size(10.0)
+                        .muted();
+                });
         });
     }
 
@@ -1402,14 +1537,18 @@ impl BetterSvgApp {
         } else {
             CARD_BG
         };
-        let container_style = if stacked { Style::column() } else { Style::row() }
-            .w_fill()
-            .h(info_h)
-            .gap(8)
-            .px(8)
-            .py(6)
-            .bg(t.surface)
-            .border(1, t.border);
+        let container_style = if stacked {
+            Style::column()
+        } else {
+            Style::row()
+        }
+        .w_fill()
+        .h(info_h)
+        .gap(8)
+        .px(8)
+        .py(6)
+        .bg(t.surface)
+        .border(1, t.border);
         ui.container(container_style).children(|ui| {
             let Some(doc) = doc else {
                 return;
@@ -1422,46 +1561,80 @@ impl BetterSvgApp {
             };
             // 来源卡片。
             ui.container(
-                Style::column().w(cw).h(ch).p(8).gap(4).rounded(8).bg(card_fill).border(1, CARD_BORDER),
+                Style::column()
+                    .w(cw)
+                    .h(ch)
+                    .p(8)
+                    .gap(4)
+                    .rounded(8)
+                    .bg(card_fill)
+                    .border(1, CARD_BORDER),
             )
             .children(|ui| {
                 // 信息卡片不预留滚动条槽位：窄卡片里把宽度尽量让给取值文字。
-                ui.scroll().w_fill().h_fill().scrollbar(Scrollbar::Never).children(|ui| {
-                    self.source_section(ui, &doc);
-                });
+                ui.scroll()
+                    .w_fill()
+                    .h_fill()
+                    .scrollbar(Scrollbar::Never)
+                    .children(|ui| {
+                        self.source_section(ui, &doc);
+                    });
             });
             // 输出结果卡片：渲染尚未完成时显示简短占位。
             ui.container(
-                Style::column().w(cw).h(ch).p(8).gap(4).rounded(8).bg(card_fill).border(1, CARD_BORDER),
+                Style::column()
+                    .w(cw)
+                    .h(ch)
+                    .p(8)
+                    .gap(4)
+                    .rounded(8)
+                    .bg(card_fill)
+                    .border(1, CARD_BORDER),
             )
             .children(|ui| {
                 // 信息卡片不预留滚动条槽位：窄卡片里把宽度尽量让给取值文字。
-                ui.scroll().w_fill().h_fill().scrollbar(Scrollbar::Never).children(|ui| {
-                    if self.output.is_some() {
-                        self.output_section(ui, &doc);
-                    } else {
-                        ui.text("正在生成 SVG…").text_size(11.0).muted();
-                    }
-                });
+                ui.scroll()
+                    .w_fill()
+                    .h_fill()
+                    .scrollbar(Scrollbar::Never)
+                    .children(|ui| {
+                        if self.output.is_some() {
+                            self.output_section(ui, &doc);
+                        } else {
+                            ui.text("正在生成 SVG…").text_size(11.0).muted();
+                        }
+                    });
             });
         });
     }
 
     fn source_section(&self, ui: &mut Ui<'_>, doc: &ParsedDoc) {
         let drawing = &doc.drawing;
-        section_header(ui, Some(IconName::FileInfo), "来源", Some("当前图形的基础信息"));
+        section_header(
+            ui,
+            Some(IconName::FileInfo),
+            "来源",
+            Some("当前图形的基础信息"),
+        );
         let kind_text = match drawing.source {
             SourceKind::Emf => "EMF 矢量图",
             SourceKind::Wmf => "WMF 矢量图",
             SourceKind::Raster => "位图(PNG)",
         };
         info_row(ui, "类型", kind_text);
-        info_row(ui, if doc.from_file { "文件" } else { "来源" }, doc.origin.clone());
+        info_row(
+            ui,
+            if doc.from_file { "文件" } else { "来源" },
+            doc.origin.clone(),
+        );
         info_row(ui, "原始大小", format_bytes(doc.byte_len));
         info_row(
             ui,
             "页面尺寸",
-            format!("{:.2} × {:.2} mm", drawing.page_width_mm, drawing.page_height_mm),
+            format!(
+                "{:.2} × {:.2} mm",
+                drawing.page_width_mm, drawing.page_height_mm
+            ),
         );
         match drawing.source {
             SourceKind::Raster => {
@@ -1478,13 +1651,19 @@ impl BetterSvgApp {
                     } else {
                         format!(
                             "{} 段({} 轮廓/{} 文本)",
-                            drawing.stats.texts, drawing.stats.text_outlines, drawing.fallback_texts
+                            drawing.stats.texts,
+                            drawing.stats.text_outlines,
+                            drawing.fallback_texts
                         )
                     };
                     info_row(ui, "文字", text_value);
                 }
                 if drawing.stats.raster_images > 0 {
-                    info_row(ui, "嵌入位图", format!("{} 张", drawing.stats.raster_images));
+                    info_row(
+                        ui,
+                        "嵌入位图",
+                        format!("{} 张", drawing.stats.raster_images),
+                    );
                 }
             }
         }
@@ -1494,7 +1673,10 @@ impl BetterSvgApp {
     fn general_section(&mut self, ui: &mut Ui<'_>) {
         section_title(ui, "常规");
         let mut clear_background = self.options.background == BackgroundMode::Transparent;
-        if ui.checkbox(&mut clear_background, "清除 AutoCAD 背景色").changed() {
+        if ui
+            .checkbox(&mut clear_background, "清除 AutoCAD 背景色")
+            .changed()
+        {
             let mode = if clear_background {
                 BackgroundMode::Transparent
             } else {
@@ -1579,7 +1761,9 @@ impl BetterSvgApp {
             };
             ui.text(hint).text_size(11.0).muted();
         }
-        ui.text(color_mode_hint(self.options.color_mode)).text_size(11.0).muted();
+        ui.text(color_mode_hint(self.options.color_mode))
+            .text_size(11.0)
+            .muted();
     }
 
     /// 左侧卡片：填充颜色（仅两项；高级 ACI 映射在高级弹窗中选择）。
@@ -1674,10 +1858,12 @@ impl BetterSvgApp {
         let (win_w, win_h) = ui.window_size();
         let (panel_w, panel_h) = advanced_panel_size(win_w, win_h);
         // 首次打开居中显示；之后保留用户拖动的位置。
-        self.advanced_pos = (
-            ((win_w - panel_w) / 2.0).max(0.0),
-            ((win_h - panel_h) / 2.0).max(0.0),
-        );
+        if self.advanced_pos == (0.0, 0.0) {
+            self.advanced_pos = (
+                ((win_w - panel_w) / 2.0).max(0.0),
+                ((win_h - panel_h) / 2.0).max(0.0),
+            );
+        }
         self.advanced_drag = None;
     }
 
@@ -1744,10 +1930,8 @@ impl BetterSvgApp {
         if self.advanced_drag.is_some() {
             ui.set_cursor(CursorIcon::Grabbing);
         } else if let Some((px, py)) = pointer {
-            let in_title = px >= pos.0
-                && px < pos.0 + panel_w
-                && py >= pos.1
-                && py < pos.1 + ADVANCED_TITLE_H;
+            let in_title =
+                px >= pos.0 && px < pos.0 + panel_w && py >= pos.1 && py < pos.1 + ADVANCED_TITLE_H;
             let in_close = px >= pos.0 + panel_w - 40.0 && py < pos.1 + ADVANCED_TITLE_H;
             if in_title && !in_close {
                 ui.set_cursor(CursorIcon::Grab);
@@ -1869,9 +2053,12 @@ impl BetterSvgApp {
                         self.reset_options(ui);
                         self.selected_aci = selected;
                     } else {
-                        self.options = draft.options;
+                        let changed = crate::model::options_differ(&self.options, &draft.options);
                         self.selected_aci = draft.selected_aci;
-                        self.on_options_changed(ui);
+                        if changed {
+                            self.options = draft.options;
+                            self.on_options_changed(ui);
+                        }
                     }
                 }
                 self.advanced_drag = None;
@@ -1937,7 +2124,10 @@ impl BetterSvgApp {
                 .disabled(true)
                 .tooltip("本 SVG 版本没有 AutoCAD 视口宿主，该选项置灰不可用。");
             let mut remove_unneeded = draft.options.remove_unneeded_lines;
-            if ui.checkbox(&mut remove_unneeded, "删除不需要的线").changed() {
+            if ui
+                .checkbox(&mut remove_unneeded, "删除不需要的线")
+                .changed()
+            {
                 draft.options.remove_unneeded_lines = remove_unneeded;
             }
         });
@@ -2113,7 +2303,8 @@ impl BetterSvgApp {
             ) {
                 if (draft.target_width_inch - target_width).abs() > 1e-9 {
                     draft.target_width_inch = target_width;
-                    if let ImageSizeMode::TargetWidthInch(inch) = &mut draft.options.image_size_mode {
+                    if let ImageSizeMode::TargetWidthInch(inch) = &mut draft.options.image_size_mode
+                    {
                         *inch = target_width;
                     }
                 }
@@ -2130,7 +2321,9 @@ impl BetterSvgApp {
             ) {
                 if (draft.target_height_inch - target_height).abs() > 1e-9 {
                     draft.target_height_inch = target_height;
-                    if let ImageSizeMode::TargetHeightInch(inch) = &mut draft.options.image_size_mode {
+                    if let ImageSizeMode::TargetHeightInch(inch) =
+                        &mut draft.options.image_size_mode
+                    {
                         *inch = target_height;
                     }
                 }
@@ -2148,7 +2341,9 @@ impl BetterSvgApp {
                 let v = round2(ratio_units);
                 if (draft.ratio_units - v).abs() > 1e-9 {
                     draft.ratio_units = v;
-                    if let ImageSizeMode::Ratio { drawing_units, .. } = &mut draft.options.image_size_mode {
+                    if let ImageSizeMode::Ratio { drawing_units, .. } =
+                        &mut draft.options.image_size_mode
+                    {
                         *drawing_units = v;
                     }
                 }
@@ -2198,7 +2393,13 @@ impl BetterSvgApp {
                         };
                         let aci = ((row + 1).min(ACI_MAX as usize)) as u8;
                         let selected = aci == selected_before;
-                        let mut style = Style::row().w_fill().gap(4).items_center().px(6).py(2).rounded(4);
+                        let mut style = Style::row()
+                            .w_fill()
+                            .gap(4)
+                            .items_center()
+                            .px(6)
+                            .py(2)
+                            .rounded(4);
                         if selected {
                             style = style.bg(ACCENT_TINT);
                         }
@@ -2250,13 +2451,19 @@ impl BetterSvgApp {
             if let Some(entry) = draft.options.aci_table.get(selected).copied() {
                 let mut prev_clicked = false;
                 let mut next_clicked = false;
-                ui.row().w_fill().justify_between().items_center().children(|ui| {
-                    ui.text(format!("编辑颜色 {selected}")).text_size(12.0).font_medium();
-                    ui.row().gap(4).items_center().children(|ui| {
-                        prev_clicked = ui.button("上一色").ghost().small().clicked();
-                        next_clicked = ui.button("下一色").ghost().small().clicked();
+                ui.row()
+                    .w_fill()
+                    .justify_between()
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(format!("编辑颜色 {selected}"))
+                            .text_size(12.0)
+                            .font_medium();
+                        ui.row().gap(4).items_center().children(|ui| {
+                            prev_clicked = ui.button("上一色").ghost().small().clicked();
+                            next_clicked = ui.button("下一色").ghost().small().clicked();
+                        });
                     });
-                });
                 if prev_clicked {
                     draft.selected_aci = if draft.selected_aci > 1 {
                         draft.selected_aci - 1
@@ -2274,14 +2481,22 @@ impl BetterSvgApp {
                     draft.scroll_to_selected = true;
                 }
                 let selected_now = draft.selected_aci.clamp(1, ACI_MAX);
-                let entry_now = draft.options.aci_table.get(selected_now).copied().unwrap_or(entry);
+                let entry_now = draft
+                    .options
+                    .aci_table
+                    .get(selected_now)
+                    .copied()
+                    .unwrap_or(entry);
 
                 // 线颜色与填充色（CPUI 内置颜色选择器：色板 + 饱和度/明度 + 色相 + 十六进制输入）。
                 let mut line_color = cpui_color(entry_now.line_color);
                 let mut line_changed = false;
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
                     ui.text("线色").text_size(12.0);
-                    line_changed = ui.color_picker(&mut line_color).presets(&ACI_PRESETS).changed();
+                    line_changed = ui
+                        .color_picker(&mut line_color)
+                        .presets(&ACI_PRESETS)
+                        .changed();
                 });
                 if line_changed {
                     let rgb = rgb_from_color(line_color);
@@ -2293,7 +2508,10 @@ impl BetterSvgApp {
                 let mut fill_changed = false;
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
                     ui.text("填充").text_size(12.0);
-                    fill_changed = ui.color_picker(&mut fill_color).presets(&ACI_PRESETS).changed();
+                    fill_changed = ui
+                        .color_picker(&mut fill_color)
+                        .presets(&ACI_PRESETS)
+                        .changed();
                 });
                 if fill_changed {
                     let rgb = rgb_from_color(fill_color);
@@ -2356,7 +2574,12 @@ impl BetterSvgApp {
         let Some(output) = self.output.as_ref() else {
             return;
         };
-        section_header(ui, Some(IconName::Image), "输出结果", Some("转换后的 SVG 概况"));
+        section_header(
+            ui,
+            Some(IconName::Image),
+            "输出结果",
+            Some("转换后的 SVG 概况"),
+        );
         info_row(
             ui,
             "输出尺寸",
@@ -2376,7 +2599,10 @@ impl BetterSvgApp {
         if !warnings.is_empty() {
             // 紧凑信息区：提示用单行文字代替告警卡片，避免撑高右下区域。
             for warning in warnings.iter().take(2) {
-                ui.text(format!("• {warning}")).text_size(11.0).muted().w_fill();
+                ui.text(format!("• {warning}"))
+                    .text_size(11.0)
+                    .muted()
+                    .w_fill();
             }
             if warnings.len() > 2 {
                 ui.text(format!("另有 {} 条提示未显示", warnings.len() - 2))
@@ -2437,7 +2663,11 @@ impl BetterSvgApp {
                 ui.spinner().size(12);
                 ui.text("正在按新选项更新预览…").text_sm().muted().w_fill();
             } else {
-                ui.text(self.status.clone()).text_sm().muted().w_fill().truncate();
+                ui.text(self.status.clone())
+                    .text_sm()
+                    .muted()
+                    .w_fill()
+                    .truncate();
             }
             if !right_text.is_empty() {
                 ui.vertical_separator();
@@ -2446,19 +2676,43 @@ impl BetterSvgApp {
         });
     }
 
-    fn about_dialog(&self, ui: &mut Ui<'_>) {
+    fn begin_update_check(&mut self, ui: &mut Ui<'_>) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        self.update_status = Some("正在检查更新…".into());
+        self.status = "正在检查更新…".into();
+        let tx = self.tx.clone();
+        let waker: cpui::Waker = ui.waker();
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(crate::updater::check_for_updates)
+                .unwrap_or_else(|_| Err("检查更新线程发生异常".into()));
+            let _ = tx.send(BgEvent::UpdateChecked { result });
+            waker.wake();
+        });
+    }
+
+    fn about_dialog(&mut self, ui: &mut Ui<'_>) {
         if !ui.is_dialog_open("about") {
             return;
         }
+        let mut start_update = false;
         ui.dialog("about").title("关于 / 帮助").children(|ui| {
             ui.column().w(460).gap(8).children(|ui| {
                 ui.text("betterSVG").text_size(18).font_semibold();
-                ui.text("把 CAD 剪贴板中的 EMF / WMF 矢量图转换为 SVG，便于粘贴到 Word 或 OnlyOffice。")
-                    .text_sm();
+                ui.text(
+                    "把 CAD 剪贴板中的 EMF / WMF 矢量图转换为 SVG，便于粘贴到 Word 或 OnlyOffice。",
+                )
+                .text_sm();
                 ui.separator();
-                ui.text(format!("版本：{}", env!("CARGO_PKG_VERSION"))).text_sm();
+                ui.text(format!("版本：{}", env!("CARGO_PKG_VERSION")))
+                    .text_sm();
                 ui.text("界面框架：CPUI 0.4.0（Apache-2.0 许可）").text_sm();
                 ui.text("转换核心：bettersvg（EMF / WMF → SVG）").text_sm();
+                if let Some(msg) = self.update_status.as_deref() {
+                    ui.text(msg).text_sm().muted();
+                }
                 ui.separator();
                 ui.text("快捷键").text_sm().font_semibold();
                 ui.text("Ctrl+R 读取剪贴板　Ctrl+O 打开文件　Ctrl+S 保存 SVG　Ctrl+C 复制 SVG")
@@ -2467,13 +2721,28 @@ impl BetterSvgApp {
                 ui.text("支持 EMF、WMF、PNG、BMP、DIB 文件；剪贴板仅处理 CAD 矢量图（EMF/WMF）。")
                     .text_sm()
                     .muted();
-                ui.row().w_fill().justify_end().children(|ui| {
+                ui.row().w_fill().justify_end().gap(6).children(|ui| {
+                    let update_label = if self.checking_update {
+                        "检查中…"
+                    } else {
+                        "检查更新"
+                    };
+                    let update_btn = ui
+                        .button(update_label)
+                        .outline()
+                        .disabled(self.checking_update);
+                    if update_btn.clicked() {
+                        start_update = true;
+                    }
                     if ui.button("关闭").primary().clicked() {
                         ui.close_dialog("about");
                     }
                 });
             });
         });
+        if start_update {
+            self.begin_update_check(ui);
+        }
     }
 }
 

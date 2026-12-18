@@ -3,10 +3,15 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,8 +19,14 @@ env:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
+      # TODO: Pin third-party actions to verified commit SHAs (e.g. via Dependabot).
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -25,8 +36,24 @@ jobs:
       - name: Build release
         run: cargo build --release --bin betterSVG --locked
 
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -Path target/release/betterSVG.exe).Hash.ToLowerInvariant()
+          "$hash  betterSVG.exe" | Set-Content -Path target/release/betterSVG.exe.sha256 -Encoding ascii
+
+      - name: Detect prerelease tag
+        id: meta
+        shell: pwsh
+        run: |
+          $isPre = if ("${{ github.ref_name }}" -match "-") { "true" } else { "false" }
+          "prerelease=$isPre" >> $env:GITHUB_OUTPUT
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: target/release/betterSVG.exe
+          files: |
+            target/release/betterSVG.exe
+            target/release/betterSVG.exe.sha256
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true

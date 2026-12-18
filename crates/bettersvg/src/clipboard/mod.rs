@@ -17,7 +17,10 @@ pub use fallback::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardData {
     /// EMF 字节。`origin` 说明来源格式（例如 `CF_ENHMETAFILE` 或由 `CF_METAFILEPICT` 转换）。
-    Emf { bytes: Vec<u8>, origin: &'static str },
+    Emf {
+        bytes: Vec<u8>,
+        origin: &'static str,
+    },
 }
 
 impl ClipboardData {

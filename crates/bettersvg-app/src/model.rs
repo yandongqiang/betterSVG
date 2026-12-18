@@ -61,8 +61,18 @@ pub enum LoadOutcome {
     Error(String),
 }
 
+pub const MAX_INPUT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 pub fn round2(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let scaled = v * 100.0;
+    if scaled.is_finite() {
+        scaled.round() / 100.0
+    } else {
+        v
+    }
 }
 
 pub fn format_bytes(n: usize) -> String {
@@ -97,11 +107,18 @@ pub fn summarize_formats(formats: &[String]) -> String {
 }
 
 pub fn embedded_png_dims(drawing: &Drawing) -> Option<(u32, u32)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     drawing.items.iter().find_map(|item| match item {
-        Item::Image(image) if image.png.len() >= 24 && image.png.starts_with(&[0x89, b'P', b'N', b'G']) => {
-            let w = u32::from_be_bytes([image.png[16], image.png[17], image.png[18], image.png[19]]);
-            let h = u32::from_be_bytes([image.png[20], image.png[21], image.png[22], image.png[23]]);
-            Some((w, h))
+        Item::Image(image)
+            if image.png.len() >= 24
+                && &image.png[0..8] == PNG_SIG
+                && &image.png[12..16] == b"IHDR" =>
+        {
+            let w =
+                u32::from_be_bytes([image.png[16], image.png[17], image.png[18], image.png[19]]);
+            let h =
+                u32::from_be_bytes([image.png[20], image.png[21], image.png[22], image.png[23]]);
+            if w == 0 || h == 0 { None } else { Some((w, h)) }
         }
         _ => None,
     })
@@ -155,7 +172,10 @@ pub fn outcome_from_snapshot(snapshot: ClipboardSnapshot) -> LoadOutcome {
     if let Some(error) = snapshot.error {
         return LoadOutcome::Busy(error);
     }
-    let has_svg = snapshot.formats.iter().any(|f| f == "image/svg+xml" || f == "SVG");
+    let has_svg = snapshot
+        .formats
+        .iter()
+        .any(|f| f == "image/svg+xml" || f == "SVG");
     if let Some(data) = snapshot.data {
         // 只有 CAD 矢量元文件会走到这里；普通位图不会作为转换数据出现。
         let origin = data.origin();
@@ -186,16 +206,30 @@ pub fn outcome_from_snapshot(snapshot: ClipboardSnapshot) -> LoadOutcome {
     }
     // 只有普通位图：忽略，不进入 parse_*，也不对位图做任何属性修改。
     if snapshot.non_cad {
-        return LoadOutcome::NotCad { formats: snapshot.formats };
+        return LoadOutcome::NotCad {
+            formats: snapshot.formats,
+        };
     }
-    LoadOutcome::Empty { formats: snapshot.formats }
+    LoadOutcome::Empty {
+        formats: snapshot.formats,
+    }
 }
 
 pub fn parse_file_bytes(path: &Path, bytes: &[u8]) -> Result<ParsedDoc, String> {
     if bytes.is_empty() {
         return Err("文件为空".into());
     }
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if bytes.len() as u64 > MAX_INPUT_FILE_BYTES {
+        return Err(format!(
+            "文件过大（超过 {} MB 上限）",
+            MAX_INPUT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -205,8 +239,10 @@ pub fn parse_file_bytes(path: &Path, bytes: &[u8]) -> Result<ParsedDoc, String> 
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "drawing".into());
 
-    let is_emf = bytes.len() >= 44 && u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) == 0x464D_4520;
-    let is_aldus = bytes.len() >= 22 && u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == 0x9AC6_CDD7;
+    let is_emf = bytes.len() >= 44
+        && u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) == 0x464D_4520;
+    let is_aldus = bytes.len() >= 22
+        && u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == 0x9AC6_CDD7;
     let is_wmf_header = bytes.len() >= 18
         && matches!(u16::from_le_bytes([bytes[0], bytes[1]]), 1 | 2)
         && u16::from_le_bytes([bytes[2], bytes[3]]) == 9;
@@ -290,26 +326,39 @@ pub fn auto_convert_decision(
     AutoConvertDecision::Trigger
 }
 
+fn float_differs(a: f64, b: f64) -> bool {
+    if a.is_nan() && b.is_nan() {
+        return false;
+    }
+    if !a.is_finite() || !b.is_finite() {
+        return a.to_bits() != b.to_bits();
+    }
+    (a - b).abs() > 1e-9
+}
+
+pub fn options_differ(a: &ConvertOptions, b: &ConvertOptions) -> bool {
+    a.trim != b.trim
+        || float_differs(a.margin_mm, b.margin_mm)
+        || a.background != b.background
+        || a.color_mode != b.color_mode
+        || float_differs(a.line_scale, b.line_scale)
+        || float_differs(a.min_line_width_mm, b.min_line_width_mm)
+        || float_differs(a.output_scale, b.output_scale)
+        || a.line_width_mode != b.line_width_mode
+        || float_differs(a.fixed_width_inch, b.fixed_width_inch)
+        || a.fill_color_mode != b.fill_color_mode
+        || a.image_size_mode != b.image_size_mode
+        || float_differs(a.rotation_deg, b.rotation_deg)
+        || a.white_line_to_black != b.white_line_to_black
+        || float_differs(a.margin_percent, b.margin_percent)
+        || a.remove_unneeded_lines != b.remove_unneeded_lines
+        || a.unit_system != b.unit_system
+        || a.aci_table.entries != b.aci_table.entries
+}
+
 /// 当前选项是否与默认值不同（用于「恢复默认」按钮的可用状态）。
 pub fn options_differ_from_default(options: &ConvertOptions) -> bool {
-    let d = ConvertOptions::default();
-    options.trim != d.trim
-        || (options.margin_mm - d.margin_mm).abs() > 1e-9
-        || options.background != d.background
-        || options.color_mode != d.color_mode
-        || (options.line_scale - d.line_scale).abs() > 1e-9
-        || (options.min_line_width_mm - d.min_line_width_mm).abs() > 1e-9
-        || (options.output_scale - d.output_scale).abs() > 1e-9
-        || options.line_width_mode != d.line_width_mode
-        || (options.fixed_width_inch - d.fixed_width_inch).abs() > 1e-9
-        || options.fill_color_mode != d.fill_color_mode
-        || options.image_size_mode != d.image_size_mode
-        || (options.rotation_deg - d.rotation_deg).abs() > 1e-9
-        || options.white_line_to_black != d.white_line_to_black
-        || (options.margin_percent - d.margin_percent).abs() > 1e-9
-        || options.remove_unneeded_lines != d.remove_unneeded_lines
-        || options.unit_system != d.unit_system
-        || options.aci_table.entries != d.aci_table.entries
+    options_differ(options, &ConvertOptions::default())
 }
 
 /// 汇总解析与渲染阶段的提示（去重，含跳过的记录与不支持的记录）。
@@ -339,8 +388,9 @@ pub fn collect_warnings(drawing: &Drawing, output: &SvgOutput) -> Vec<String> {
             })
             .collect();
         if !remaining.is_empty() {
-            let mut names: Vec<&str> = remaining.iter().take(3).copied().collect();
+            let mut names: Vec<&str> = remaining.clone();
             names.sort_unstable();
+            names.truncate(3);
             let mut msg = format!("忽略了暂不支持的记录：{}", names.join("、"));
             if remaining.len() > 3 {
                 msg.push_str(" 等");
@@ -356,11 +406,14 @@ pub fn collect_warnings(drawing: &Drawing, output: &SvgOutput) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bettersvg::converter::{BackgroundMode, ColorMode, FillColorMode, ImageSizeMode, LineWidthMode, render_svg};
+    use bettersvg::converter::{
+        BackgroundMode, ColorMode, FillColorMode, ImageSizeMode, LineWidthMode, render_svg,
+    };
 
     #[test]
     fn parses_sample_emf_and_renders_svg() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bettersvg/tests/fixtures/sample_emfonly.emf");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../bettersvg/tests/fixtures/sample_emfonly.emf");
         let bytes = std::fs::read(&path).expect("读取测试 EMF 样本");
         let doc = parse_file_bytes(&path, &bytes).expect("解析 EMF");
         assert_eq!(doc.drawing.source, SourceKind::Emf);
@@ -443,5 +496,41 @@ mod tests {
             auto_convert_decision(true, true, true, 44, None, &[42, 43]),
             AutoConvertDecision::Trigger
         );
+    }
+
+    #[test]
+    fn options_differ_handles_nan_and_round2_guards_non_finite() {
+        let mut opts = ConvertOptions::default();
+        opts.margin_mm = f64::NAN;
+        assert!(options_differ_from_default(&opts));
+        assert_eq!(round2(f64::NAN), 0.0);
+        assert_eq!(round2(f64::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn embedded_png_dims_checks_full_signature_and_nonzero_dims() {
+        let mut drawing = Drawing {
+            source: bettersvg::converter::SourceKind::Emf,
+            page_width_mm: 100.0,
+            page_height_mm: 100.0,
+            items: Vec::new(),
+            stats: bettersvg::converter::ParseStats::default(),
+            warnings: Vec::new(),
+            fallback_texts: 0,
+        };
+        let mut bad = vec![0u8; 24];
+        bad[0..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
+        drawing
+            .items
+            .push(Item::Image(bettersvg::converter::ImageItem {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+                opacity: 1.0,
+                png: bad,
+                clip: None,
+            }));
+        assert_eq!(embedded_png_dims(&drawing), None);
     }
 }

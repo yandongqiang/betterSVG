@@ -12,14 +12,14 @@
 use std::collections::HashMap;
 
 use super::emf::{
-    DashPattern, Pen, PenWidth, append_arc_curves, arc_geometry, decode_ansi, i16_at, logical_ellipse, logical_rect,
-    logical_round_rect, make_pen, u16_at, u32_at,
+    DashPattern, Pen, PenWidth, append_arc_curves, arc_geometry, decode_ansi, i16_at,
+    logical_ellipse, logical_rect, logical_round_rect, make_pen, u16_at, u32_at,
 };
 use super::raster::decode_dib;
-use super::text::{estimate_text_width, outline_text, TextStyle};
+use super::text::{TextStyle, estimate_text_width, outline_text};
 use super::{
-    Bounds, ConvertError, Drawing, FillRule, ImageItem, Item, LineCap, LineJoin, Matrix, Paint, ParseStats, Path,
-    Result, Rgb, Shape, SourceKind, StrokeStyle, TextItem,
+    Bounds, ConvertError, Drawing, FillRule, ImageItem, Item, LineCap, LineJoin, Matrix, Paint,
+    ParseStats, Path, Result, Rgb, Shape, SourceKind, StrokeStyle, TextItem,
 };
 
 // --- META_ 记录常量（wingdi.h / MS-WMF） ---
@@ -217,7 +217,12 @@ fn scan_stream(bytes: &[u8], start: usize, header_words: usize) -> (usize, usize
             Some(v) => v,
             None => break,
         };
-        if size < min_size || size > 1_000_000 || offset.checked_add(size * 2).is_none_or(|end| end > bytes.len()) {
+        if size < min_size
+            || size > 1_000_000
+            || offset
+                .checked_add(size * 2)
+                .is_none_or(|end| end > bytes.len())
+        {
             break;
         }
         count += 1;
@@ -425,8 +430,10 @@ impl Player {
             ));
         }
         if self.stats.skipped_records > 0 {
-            self.warnings
-                .push(format!("有 {} 条 WMF 记录无法解析，已跳过。", self.stats.skipped_records));
+            self.warnings.push(format!(
+                "有 {} 条 WMF 记录无法解析，已跳过。",
+                self.stats.skipped_records
+            ));
         }
         Drawing {
             source: SourceKind::Wmf,
@@ -458,12 +465,20 @@ impl Player {
                 Some(v) => v,
                 None => break,
             };
-            if size < hw / 2 + 1 || offset.checked_add(size * 2).is_none_or(|end| end > bytes.len()) {
+            let Some(byte_len) = size.checked_mul(2) else {
+                self.stats.skipped_records += 1;
+                break;
+            };
+            let Some(end) = offset.checked_add(byte_len) else {
+                self.stats.skipped_records += 1;
+                break;
+            };
+            if size < hw / 2 + 1 || size > 1_000_000 || end > bytes.len() {
                 self.stats.skipped_records += 1;
                 break;
             }
             // 参数区在 size 字段和 func 字段之后。
-            let params = &bytes[offset + hw + 2..offset + size * 2];
+            let params = &bytes[offset + hw + 2..end];
             self.stats.records += 1;
             if func == META_EOF {
                 break;
@@ -471,7 +486,7 @@ impl Player {
             if self.handle_record(func, params).is_none() {
                 self.stats.skipped_records += 1;
             }
-            offset += size * 2;
+            offset = end;
         }
     }
 
@@ -497,15 +512,27 @@ impl Player {
             let s = DEFAULT_UNIT_MM;
             return Matrix::new(s, 0.0, 0.0, -s, -m.window_org.0 * s, -m.window_org.1 * s);
         }
-        let wx = if m.window_ext.0.abs() > 1e-9 { m.window_ext.0.abs() } else { 1.0 };
-        let wy = if m.window_ext.1.abs() > 1e-9 { m.window_ext.1.abs() } else { 1.0 };
+        let wx = if m.window_ext.0.abs() > 1e-9 {
+            m.window_ext.0.abs()
+        } else {
+            1.0
+        };
+        let wy = if m.window_ext.1.abs() > 1e-9 {
+            m.window_ext.1.abs()
+        } else {
+            1.0
+        };
         // 与 EMF 一致：逻辑坐标 → 毫米采用单一等比 scale，避免 x/y 独立缩放把图形拉伸。
         // 取 min(page/window)：这是让窗口范围两个方向都不超出页面的最大等比 scale，
         // 保证内容完整落在页面内且图形比例不变。
         let sx = self.header.page_width_mm / wx;
         let sy = self.header.page_height_mm / wy;
         let s = sx.min(sy);
-        let s = if s.is_finite() && s > 0.0 { s } else { DEFAULT_UNIT_MM };
+        let s = if s.is_finite() && s > 0.0 {
+            s
+        } else {
+            DEFAULT_UNIT_MM
+        };
         Matrix::new(
             s,
             0.0,
@@ -543,7 +570,11 @@ impl Player {
     fn current_fill(&self) -> Option<Paint> {
         match &self.dc.brush {
             Brush::Solid(color) => Some(Paint::solid(*color)),
-            Brush::Hatch(color) => Some(Paint { color: *color, opacity: 0.28, ink: false }),
+            Brush::Hatch(color) => Some(Paint {
+                color: *color,
+                opacity: 0.28,
+                ink: false,
+            }),
             Brush::Null => None,
         }
     }
@@ -562,13 +593,19 @@ impl Player {
             PenWidth::Cosmetic => COSMETIC_WIDTH_MM,
             PenWidth::Logical => {
                 let scaled = pen.width_logical.abs() * effective.mean_scale();
-                if scaled > 1e-9 { scaled } else { COSMETIC_WIDTH_MM }
+                if scaled > 1e-9 {
+                    scaled
+                } else {
+                    COSMETIC_WIDTH_MM
+                }
             }
         };
         let dash_mm = match &pen.dash {
             DashPattern::Solid => Vec::new(),
             DashPattern::DevicePx(values) => values.iter().map(|v| v * COSMETIC_WIDTH_MM).collect(),
-            DashPattern::Logical(values) => values.iter().map(|v| v * effective.mean_scale()).collect(),
+            DashPattern::Logical(values) => {
+                values.iter().map(|v| v * effective.mean_scale()).collect()
+            }
         };
         Some(StrokeStyle {
             color,
@@ -580,7 +617,13 @@ impl Player {
         })
     }
 
-    fn push_shape(&mut self, path: Path, fill: Option<Paint>, stroke: Option<StrokeStyle>, fill_rule: FillRule) {
+    fn push_shape(
+        &mut self,
+        path: Path,
+        fill: Option<Paint>,
+        stroke: Option<StrokeStyle>,
+        fill_rule: FillRule,
+    ) {
         if path.is_empty() || (fill.is_none() && stroke.is_none()) {
             return;
         }
@@ -591,7 +634,13 @@ impl Player {
             self.stats.strokes += 1;
         }
         self.stats.shapes += 1;
-        self.items.push(Item::Shape(Shape { path, fill, stroke, fill_rule, clip: None }));
+        self.items.push(Item::Shape(Shape {
+            path,
+            fill,
+            stroke,
+            fill_rule,
+            clip: None,
+        }));
     }
 
     fn commit_filled(&mut self, logical: &Path) {
@@ -652,9 +701,16 @@ impl Player {
         self.commit_filled(&logical);
     }
 
-    fn draw_arc(&mut self, func: u16, rect: (f64, f64, f64, f64), start: (f64, f64), end: (f64, f64)) {
+    fn draw_arc(
+        &mut self,
+        func: u16,
+        rect: (f64, f64, f64, f64),
+        start: (f64, f64),
+        end: (f64, f64),
+    ) {
         let (left, top, right, bottom) = rect;
-        let Some(geom) = arc_geometry(left, top, right, bottom, start, end, self.dc.arc_clockwise) else {
+        let Some(geom) = arc_geometry(left, top, right, bottom, start, end, self.dc.arc_clockwise)
+        else {
             return;
         };
         let mut path = Path::new();
@@ -679,12 +735,17 @@ impl Player {
     }
 
     /// WMF 的创建记录不携带句柄，按创建顺序分配（释放后复用最小的空位）。
-    fn alloc_handle(&self) -> u16 {
+    /// 限制句柄表上限，避免恶意文件占满 65,536 个 u16 句柄后陷入死循环。
+    fn alloc_handle(&self) -> Option<u16> {
+        const MAX_GDI_OBJECTS: usize = 4096;
+        if self.objects.len() >= MAX_GDI_OBJECTS {
+            return None;
+        }
         let mut handle = 0u16;
         while self.objects.contains_key(&handle) {
             handle = handle.wrapping_add(1);
         }
-        handle
+        Some(handle)
     }
 
     fn select_object(&mut self, handle: u16) {
@@ -737,7 +798,12 @@ impl Player {
 
         match func {
             META_EOF => {}
-            META_SAVEDC => self.saved_dc.push(self.dc.clone()),
+            META_SAVEDC => {
+                const MAX_DC_DEPTH: usize = 256;
+                if self.saved_dc.len() < MAX_DC_DEPTH {
+                    self.saved_dc.push(self.dc.clone());
+                }
+            }
             META_RESTOREDC => {
                 if let Some(state) = self.saved_dc.pop() {
                     self.dc = state;
@@ -747,7 +813,11 @@ impl Player {
             META_SETBKMODE => self.dc.bk_mode = pi(0)? as u32,
             META_SETROP2 => self.dc.rop2 = pi(0)? as u32,
             META_SETPOLYFILLMODE => {
-                self.dc.fill_rule = if pi(0)? == 2 { FillRule::NonZero } else { FillRule::EvenOdd };
+                self.dc.fill_rule = if pi(0)? == 2 {
+                    FillRule::NonZero
+                } else {
+                    FillRule::EvenOdd
+                };
             }
             META_SETWINDOWORG => self.dc.mapping.window_org = (pi(1)? as f64, pi(0)? as f64),
             META_SETWINDOWEXT => {
@@ -770,7 +840,11 @@ impl Player {
             }
             META_LINETO => {
                 let to = (pi(1)? as f64, pi(0)? as f64);
-                let from = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+                let from = if self.dc.pos_valid {
+                    self.dc.current_pos
+                } else {
+                    (0.0, 0.0)
+                };
                 self.dc.current_pos = to;
                 self.dc.pos_valid = true;
                 self.append_line(from, to);
@@ -808,7 +882,10 @@ impl Player {
                 }
                 let mut points = Vec::with_capacity(total);
                 for i in 0..total {
-                    points.push((pi(points_start + i * 2)? as f64, pi(points_start + i * 2 + 1)? as f64));
+                    points.push((
+                        pi(points_start + i * 2)? as f64,
+                        pi(points_start + i * 2 + 1)? as f64,
+                    ));
                 }
                 let mut logical = Path::new();
                 let mut cursor = 0usize;
@@ -850,7 +927,14 @@ impl Player {
             }
             META_ARC | META_PIE | META_CHORD => {
                 let (end_y, end_x, start_y, start_x, bottom, right, top, left) = (
-                    pi(0)?, pi(1)?, pi(2)?, pi(3)?, pi(4)?, pi(5)?, pi(6)?, pi(7)?,
+                    pi(0)?,
+                    pi(1)?,
+                    pi(2)?,
+                    pi(3)?,
+                    pi(4)?,
+                    pi(5)?,
+                    pi(6)?,
+                    pi(7)?,
                 );
                 self.draw_arc(
                     func,
@@ -865,11 +949,13 @@ impl Player {
                 let width = pi(1)?;
                 let color = Rgb::from_colorref(((pu(4)? as u32) << 16) | (pu(3)? as u32));
                 let mut pen = make_pen(style as u32, width as f64, color, &[]);
-                if let Some(pen) = pen.as_mut() && width != 0 {
+                if let Some(pen) = pen.as_mut()
+                    && width != 0
+                {
                     // WMF 的画笔宽度是逻辑单位；非零宽度按几何笔处理。
                     pen.width = PenWidth::Logical;
                 }
-                let handle = self.alloc_handle();
+                let handle = self.alloc_handle()?;
                 self.objects.insert(handle, GdiObject::Pen(pen));
             }
             META_CREATEBRUSHINDIRECT => {
@@ -881,12 +967,12 @@ impl Player {
                     2 => Brush::Hatch(color),
                     _ => Brush::Solid(color),
                 };
-                let handle = self.alloc_handle();
+                let handle = self.alloc_handle()?;
                 self.objects.insert(handle, GdiObject::Brush(brush));
             }
             META_CREATEFONTINDIRECT => {
                 if let Some(font) = parse_wmf_font(params) {
-                    let handle = self.alloc_handle();
+                    let handle = self.alloc_handle()?;
                     self.objects.insert(handle, GdiObject::Font(font));
                 }
             }
@@ -896,7 +982,8 @@ impl Player {
             }
             META_TEXTOUT => self.draw_text(params),
             META_EXTTEXTOUT => self.note_once("ExtTextOut 文字"),
-            META_DIBBITBLT | META_DIBSTRETCHBLT | META_STRETCHDIB | META_BITBLT | META_STRETCHBLT => {
+            META_DIBBITBLT | META_DIBSTRETCHBLT | META_STRETCHDIB | META_BITBLT
+            | META_STRETCHBLT => {
                 if !self.try_draw_dib(params) {
                     self.note_once("嵌入位图");
                 }
@@ -917,7 +1004,9 @@ impl Player {
             Some(end) if end <= params.len() => end,
             _ => return,
         };
-        let text = decode_ansi(&params[str_start..str_end]).trim_end_matches('\0').to_string();
+        let text = decode_ansi(&params[str_start..str_end])
+            .trim_end_matches('\0')
+            .to_string();
         if text.is_empty() {
             return;
         }
@@ -935,7 +1024,11 @@ impl Player {
             height: self.dc.font.height,
         };
         let use_current = self.dc.text_align & TA_UPDATECP != 0 && self.dc.pos_valid;
-        let reference = if use_current { self.dc.current_pos } else { reference };
+        let reference = if use_current {
+            self.dc.current_pos
+        } else {
+            reference
+        };
         let outlined = outline_text(&style, &text, false, None);
 
         // GDI 的 y 轴向上，画面坐标 y 轴向下，因此逆时针的文字角度取负值。
@@ -978,7 +1071,8 @@ impl Player {
                 (align_x, baseline_y)
             }
         };
-        let matrix = super::emf::text_placement_matrix(effective, reference, angle, align_x, baseline_y);
+        let matrix =
+            super::emf::text_placement_matrix(effective, reference, angle, align_x, baseline_y);
 
         match outlined {
             Some(outlined) => {
@@ -1004,7 +1098,11 @@ impl Player {
                     text,
                     transform: matrix,
                     font_size: em,
-                    font_family: if style.family.trim().is_empty() { "sans-serif".into() } else { style.family.clone() },
+                    font_family: if style.family.trim().is_empty() {
+                        "sans-serif".into()
+                    } else {
+                        style.family.clone()
+                    },
                     bold: style.weight >= 600,
                     italic: style.italic,
                     fill: self.dc.text_color,
@@ -1018,11 +1116,15 @@ impl Player {
     /// 尽力从位图记录末尾找出 DIB 并嵌入；任何失败都安全返回 false（上层记 note）。
     fn try_draw_dib(&mut self, params: &[u8]) -> bool {
         for offset in (0..params.len().saturating_sub(8)).step_by(2) {
-            let Some(header_size) = u32_at(params, offset) else { continue };
+            let Some(header_size) = u32_at(params, offset) else {
+                continue;
+            };
             if !matches!(header_size, 12 | 40 | 108 | 124) {
                 continue;
             }
-            let Ok(image) = decode_dib(&params[offset..]) else { continue };
+            let Ok(image) = decode_dib(&params[offset..]) else {
+                continue;
+            };
             let (width_mm, height_mm) = image.size_mm();
             let matrix = self.effective();
             let (x, y) = matrix.apply(0.0, 0.0);
@@ -1055,13 +1157,19 @@ fn parse_wmf_font(params: &[u8]) -> Option<FontDef> {
         .take(16)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
-    let family = String::from_utf16_lossy(&units).trim_end_matches('\0').to_string();
+    let family = String::from_utf16_lossy(&units)
+        .trim_end_matches('\0')
+        .to_string();
     Some(FontDef {
         height,
         escapement,
         weight: if weight == 0 { 400 } else { weight },
         italic,
-        family: if family.is_empty() { "sans-serif".into() } else { family },
+        family: if family.is_empty() {
+            "sans-serif".into()
+        } else {
+            family
+        },
     })
 }
 
@@ -1072,11 +1180,17 @@ mod tests {
     #[test]
     fn rejects_empty_and_random_bytes() {
         assert!(matches!(parse_wmf(&[]), Err(ConvertError::Empty)));
-        assert!(matches!(parse_wmf(b"not a metafile"), Err(ConvertError::InvalidData(_))));
+        assert!(matches!(
+            parse_wmf(b"not a metafile"),
+            Err(ConvertError::InvalidData(_))
+        ));
         let mut junk = vec![0u8; 64];
         junk[0] = 0x33;
         junk[1] = 0x12;
-        assert!(matches!(parse_wmf(&junk), Err(ConvertError::NotMetafile(_))));
+        assert!(matches!(
+            parse_wmf(&junk),
+            Err(ConvertError::NotMetafile(_))
+        ));
     }
 
     #[test]
@@ -1088,7 +1202,10 @@ mod tests {
         assert!(drawing.stats.texts > 0);
         assert!(drawing.page_width_mm > 0.0 && drawing.page_height_mm > 0.0);
         let content = drawing.content_bounds().unwrap();
-        assert!(content.min_x >= -1e-6 && content.min_y >= -1e-6, "内容应已平移到页面内");
+        assert!(
+            content.min_x >= -1e-6 && content.min_y >= -1e-6,
+            "内容应已平移到页面内"
+        );
     }
 
     #[test]
@@ -1110,7 +1227,8 @@ mod tests {
         let player = Player::new(header);
         let effective = player.effective();
         assert!(effective.d < 0.0, "WMF 有效变换的 y 分量应为负");
-        let matrix = crate::converter::emf::text_placement_matrix(effective, (0.0, 0.0), 0.0, 0.0, 10.0);
+        let matrix =
+            crate::converter::emf::text_placement_matrix(effective, (0.0, 0.0), 0.0, 0.0, 10.0);
         let top = matrix.apply(0.0, -10.0);
         let baseline = matrix.apply(0.0, 0.0);
         assert!(top.1 < baseline.1, "翻转 y 时文字顶部仍应位于基线上方");
@@ -1131,16 +1249,28 @@ mod tests {
         player.dc.mapping.window_ext = (1200.0, 800.0);
         let effective = player.effective();
         assert!(effective.b.abs() < 1e-12 && effective.c.abs() < 1e-12);
-        assert!((effective.a + effective.d).abs() < 1e-12, "x/y 必须等比例（y 只翻转符号）");
-        assert!(1200.0 * effective.a <= 119.9974 + 1e-9, "内容宽度不应超出页面");
-        assert!(800.0 * (-effective.d) <= 79.9924 + 1e-9, "内容高度不应超出页面");
+        assert!(
+            (effective.a + effective.d).abs() < 1e-12,
+            "x/y 必须等比例（y 只翻转符号）"
+        );
+        assert!(
+            1200.0 * effective.a <= 119.9974 + 1e-9,
+            "内容宽度不应超出页面"
+        );
+        assert!(
+            800.0 * (-effective.d) <= 79.9924 + 1e-9,
+            "内容高度不应超出页面"
+        );
         // 较小的 sy 决定等比 scale，高度精确落在页面上。
         assert!((800.0 * (-effective.d) - 79.9924).abs() < 1e-9);
         // 逻辑正方形映射后仍是正方形。
         let p0 = effective.apply(0.0, 0.0);
         let px = effective.apply(100.0, 0.0);
         let py = effective.apply(0.0, 100.0);
-        assert!(((px.0 - p0.0).abs() - (py.1 - p0.1).abs()).abs() < 1e-9, "逻辑正方形不应被拉伸");
+        assert!(
+            ((px.0 - p0.0).abs() - (py.1 - p0.1).abs()).abs() < 1e-9,
+            "逻辑正方形不应被拉伸"
+        );
     }
 
     #[test]
@@ -1151,10 +1281,20 @@ mod tests {
         let bounds = drawing.content_bounds().expect("样例应有内容");
         let expected_w = bounds.width() + 4.0;
         let expected_h = bounds.height() + 4.0;
-        let full = super::super::render_svg(&drawing, &super::super::ConvertOptions { trim: false, ..Default::default() });
+        let full = super::super::render_svg(
+            &drawing,
+            &super::super::ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
+        );
         let trimmed = super::super::render_svg(
             &drawing,
-            &super::super::ConvertOptions { trim: true, margin_mm: 2.0, ..Default::default() },
+            &super::super::ConvertOptions {
+                trim: true,
+                margin_mm: 2.0,
+                ..Default::default()
+            },
         );
         println!(
             "[sample.wmf] page={:.2}x{:.2} ratio={:.6} full={:.2}x{:.2} ratio={:.6} content={:.2}x{:.2} trimmed={:.2}x{:.2} ratio={:.6}",
@@ -1184,7 +1324,10 @@ mod tests {
             trimmed.width_mm / trimmed.height_mm,
             expected_w / expected_h
         );
-        assert!(trimmed.width_mm < full.width_mm && trimmed.height_mm < full.height_mm, "裁剪尺寸应小于整页");
+        assert!(
+            trimmed.width_mm < full.width_mm && trimmed.height_mm < full.height_mm,
+            "裁剪尺寸应小于整页"
+        );
     }
 
     #[test]

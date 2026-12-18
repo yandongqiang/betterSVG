@@ -75,7 +75,14 @@ fn store() -> &'static FontStore {
 }
 
 /// 现代无衬线中英文字体：优先微软雅黑，其次等线/黑体，最后才是西文字体。
-const MODERN_SANS: &[&str] = &["Microsoft YaHei", "DengXian", "SimHei", "Segoe UI", "Arial", "Noto Sans CJK SC"];
+const MODERN_SANS: &[&str] = &[
+    "Microsoft YaHei",
+    "DengXian",
+    "SimHei",
+    "Segoe UI",
+    "Arial",
+    "Noto Sans CJK SC",
+];
 
 /// CAD 中常见的 SHX 单线字体在 Windows 字体库里没有对应字体文件，字形也与 TrueType 不同。
 /// 统一映射到现代无衬线字体：笔画干净、中西文字形完整，避免回退成宋体/仿宋。
@@ -156,7 +163,10 @@ fn alias_candidates(family: &str) -> Vec<String> {
                 ("宋体", &["SimSun", "NSimSun", "Songti SC"]),
                 ("新宋体", &["NSimSun", "SimSun"]),
                 ("仿宋", &["FangSong", "STFangsong"]),
-                ("仿宋_gb2312", &["FangSong_GB2312", "FangSong", "STFangsong"]),
+                (
+                    "仿宋_gb2312",
+                    &["FangSong_GB2312", "FangSong", "STFangsong"],
+                ),
                 ("华文宋体", &["STSong", "SimSun"]),
                 ("simsun", &["NSimSun", "Songti SC"]),
                 ("nsimsun", &["SimSun", "Songti SC"]),
@@ -216,12 +226,19 @@ fn query_face(db: &Database, family: &str, weight: u32, italic: bool) -> Option<
 
 fn load_font(db: &Database, id: fontdb::ID) -> Option<Arc<FontVec>> {
     db.with_face_data(id, |data, index| {
-        FontVec::try_from_vec_and_index(data.to_vec(), index).ok().map(Arc::new)
+        FontVec::try_from_vec_and_index(data.to_vec(), index)
+            .ok()
+            .map(Arc::new)
     })
     .flatten()
 }
 
-fn load_named_face(db: &Database, family: &str, weight: u32, italic: bool) -> Option<(fontdb::ID, Arc<FontVec>)> {
+fn load_named_face(
+    db: &Database,
+    family: &str,
+    weight: u32,
+    italic: bool,
+) -> Option<(fontdb::ID, Arc<FontVec>)> {
     let id = query_face(db, family, weight, italic)?;
     let font = load_font(db, id)?;
     Some((id, font))
@@ -234,11 +251,28 @@ impl FontStore {
             weight: style.weight.clamp(1, 1000),
             italic: style.italic,
         };
-        if let Some(cached) = self.faces.lock().ok().and_then(|map| map.get(&key).cloned()) {
+        if let Some(cached) = self
+            .faces
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&key).cloned())
+        {
             return cached;
         }
         let resolved = self.resolve_uncached(&key);
         if let Ok(mut map) = self.faces.lock() {
+            const MAX_FONT_FACE_CACHE: usize = 512;
+            if map.len() >= MAX_FONT_FACE_CACHE && !map.contains_key(&key) {
+                if let Some(evict_key) = map
+                    .iter()
+                    .find(|(_, v)| v.is_none())
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&evict_key);
+                } else {
+                    map.clear();
+                }
+            }
             map.insert(key, resolved.clone());
         }
         resolved
@@ -263,7 +297,9 @@ impl FontStore {
             }
         }
         for candidate in &candidates {
-            if let Some((id, primary)) = load_named_face(&self.db, candidate, key.weight, key.italic) {
+            if let Some((id, primary)) =
+                load_named_face(&self.db, candidate, key.weight, key.italic)
+            {
                 // 优先报告命中的候选名（如 Microsoft YaHei），避免取到本地化名后难以核对。
                 let resolved_family = self
                     .db
@@ -291,10 +327,18 @@ impl FontStore {
             families: &[Family::SansSerif],
             weight: Weight(key.weight.clamp(1, 1000) as u16),
             stretch: Stretch::Normal,
-            style: if key.italic { Style::Italic } else { Style::Normal },
+            style: if key.italic {
+                Style::Italic
+            } else {
+                Style::Normal
+            },
         })?;
         let primary = load_font(&self.db, id)?;
-        let resolved_family = self.db.faces().find(|f| f.id == id).and_then(|f| f.families.first().map(|(n, _)| n.clone()))?;
+        let resolved_family = self
+            .db
+            .faces()
+            .find(|f| f.id == id)
+            .and_then(|f| f.families.first().map(|(n, _)| n.clone()))?;
         Some(Arc::new(ResolvedFace {
             primary,
             family: resolved_family,
@@ -346,7 +390,14 @@ fn near(a: Point, b: Point) -> bool {
 
 /// 把一个字形轮廓追加到文字局部路径。`scale` 为“字体单位 → 逻辑单位”。
 #[allow(clippy::too_many_arguments)]
-fn append_glyph(path: &mut Path, font: &FontVec, glyph: GlyphId, origin_x: f64, baseline_y: f64, scale: f64) {
+fn append_glyph(
+    path: &mut Path,
+    font: &FontVec,
+    glyph: GlyphId,
+    origin_x: f64,
+    baseline_y: f64,
+    scale: f64,
+) {
     let Some(outline) = font.outline(glyph) else {
         return;
     };
@@ -378,7 +429,9 @@ fn append_glyph(path: &mut Path, font: &FontVec, glyph: GlyphId, origin_x: f64, 
         match kind {
             GlyphSegment::Line(p1) => path.line_to(tx(p1), ty(p1)),
             GlyphSegment::Quad(p1, p2) => path.quad_to(tx(p1), ty(p1), tx(p2), ty(p2)),
-            GlyphSegment::Cubic(p1, p2, p3) => path.cubic_to(tx(p1), ty(p1), tx(p2), ty(p2), tx(p3), ty(p3)),
+            GlyphSegment::Cubic(p1, p2, p3) => {
+                path.cubic_to(tx(p1), ty(p1), tx(p2), ty(p2), tx(p3), ty(p3))
+            }
         }
         current = Some(match kind {
             GlyphSegment::Line(p1) => p1,
@@ -401,7 +454,12 @@ enum GlyphSegment {
 /// - `dx`：GDI 记录的字符间距数组（相邻字符原点的距离，逻辑单位）；提供时会覆盖字体的默认步进。
 ///
 /// 返回 `None` 表示系统里找不到可用字体，调用方应退回 SVG 文本。
-pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Option<&[f64]>) -> Option<OutlinedText> {
+pub fn outline_text(
+    style: &TextStyle,
+    text: &str,
+    glyph_indices: bool,
+    dx: Option<&[f64]>,
+) -> Option<OutlinedText> {
     let store = store();
     let face = store.resolve(style)?;
     let primary = &face.primary;
@@ -410,10 +468,11 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
     let ascent_units = primary.ascent_unscaled().max(0.0);
     let descent_units = primary.descent_unscaled().min(0.0).abs();
     let em_logical = if style.height < 0 {
-        (-style.height) as f64
+        style.height.unsigned_abs() as f64
     } else if style.height > 0 {
         // 正数高度表示字符单元高度（含内部行距）。
-        let cell_units = (ascent_units + descent_units + primary.line_gap_unscaled().max(0.0)).max(upem);
+        let cell_units =
+            (ascent_units + descent_units + primary.line_gap_unscaled().max(0.0)).max(upem);
         style.height as f64 * upem as f64 / cell_units as f64
     } else {
         12.0
@@ -427,8 +486,14 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
 
     // 逐字符解析字形（必要时回退到其它字体）。
     enum Item {
-        Glyph { font: usize, glyph: GlyphId, natural: f64 },
-        Blank { advance: f64 },
+        Glyph {
+            font: usize,
+            glyph: GlyphId,
+            natural: f64,
+        },
+        Blank {
+            advance: f64,
+        },
     }
     let mut items: Vec<Item> = Vec::new();
     let mut fallbacks: Option<Arc<Vec<Arc<FontVec>>>> = None;
@@ -438,7 +503,11 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
             let index = (ch as u32 & 0xFFFF) as u16;
             let glyph = GlyphId(index);
             let natural = primary.h_advance_unscaled(glyph) as f64 * scale;
-            items.push(Item::Glyph { font: 0, glyph, natural });
+            items.push(Item::Glyph {
+                font: 0,
+                glyph,
+                natural,
+            });
             continue;
         }
         if ch == '\0' || ch == '\r' || ch == '\n' {
@@ -448,7 +517,11 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
         let gid = primary.glyph_id(ch);
         if gid.0 != 0 {
             let natural = primary.h_advance_unscaled(gid) as f64 * scale;
-            items.push(Item::Glyph { font: 0, glyph: gid, natural });
+            items.push(Item::Glyph {
+                font: 0,
+                glyph: gid,
+                natural,
+            });
             continue;
         }
         // 主字体缺字：在回退字体里找。
@@ -462,12 +535,18 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
                 if g.0 != 0 {
                     let font_upem = font.units_per_em().unwrap_or(1000.0).max(1.0) as f64;
                     let natural = font.h_advance_unscaled(g) as f64 * (em_logical / font_upem);
-                    found = Some(Item::Glyph { font: idx + 1, glyph: g, natural });
+                    found = Some(Item::Glyph {
+                        font: idx + 1,
+                        glyph: g,
+                        natural,
+                    });
                     break;
                 }
             }
         }
-        items.push(found.unwrap_or(Item::Blank { advance: em_logical * 0.5 }));
+        items.push(found.unwrap_or(Item::Blank {
+            advance: em_logical * 0.5,
+        }));
     }
 
     // 计算每个字形的原点位置。
@@ -479,10 +558,18 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
     for (i, item) in items.iter().enumerate() {
         match item {
             Item::Blank { advance } => {
-                let step = if use_dx && i < dx.len() { dx[i] } else { *advance };
+                let step = if use_dx && i < dx.len() && dx[i].is_finite() {
+                    dx[i]
+                } else {
+                    *advance
+                };
                 pen_x += step;
             }
-            Item::Glyph { font, glyph, natural } => {
+            Item::Glyph {
+                font,
+                glyph,
+                natural,
+            } => {
                 let target = if *font == 0 {
                     &face.primary
                 } else {
@@ -492,7 +579,7 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
                 let font_upem = target.units_per_em().unwrap_or(1000.0).max(1.0) as f64;
                 let glyph_scale = em_logical / font_upem;
                 append_glyph(&mut path, target, *glyph, pen_x, 0.0, glyph_scale);
-                let step = if use_dx && i < dx.len() {
+                let step = if use_dx && i < dx.len() && dx[i].is_finite() {
                     dx[i]
                 } else {
                     // 回退字体保持同样的 em 高度，因此按字体自身 advance 计算。
@@ -526,7 +613,17 @@ pub fn outline_text(style: &TextStyle, text: &str, glyph_indices: bool, dx: Opti
 
 /// 不依赖字体的粗略文字宽度估算（用于没有可用字体时的 SVG 回退文本）。
 pub fn estimate_text_width(text: &str, em: f64) -> f64 {
-    text.chars().map(|c| if c.is_ascii_whitespace() { em * 0.3 } else if c.is_ascii() { em * 0.58 } else { em * 1.0 }).sum()
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_whitespace() {
+                em * 0.3
+            } else if c.is_ascii() {
+                em * 0.58
+            } else {
+                em * 1.0
+            }
+        })
+        .sum()
 }
 
 /// SVG `<text>` 回退文本使用的字体族列表。旧式宋体/仿宋和 SHX 名换成现代无衬线字体，
@@ -573,7 +670,12 @@ mod tests {
     fn chinese_text_outlines_to_nonempty_path() {
         // 常见中文字体（或其别名）应当能把「中文测试」转成真实字形轮廓，
         // 而不是返回空路径或退回豆腐块。
-        let style = TextStyle { family: "宋体".into(), weight: 400, italic: false, height: -40 };
+        let style = TextStyle {
+            family: "宋体".into(),
+            weight: 400,
+            italic: false,
+            height: -40,
+        };
         let outlined = outline_text(&style, "中文测试", false, None).expect("系统应有可用中文字体");
         assert!(!outlined.path.is_empty(), "中文轮廓路径不应为空");
         assert!(outlined.path.cmds.len() > 4, "中文轮廓应包含多个曲线命令");
@@ -588,10 +690,19 @@ mod tests {
     fn dx_array_is_not_counted_twice_in_advance() {
         // dx[i] 是第 i 个字符到下一个字符原点的距离；n 个字符的 dx 之和即为总宽度。
         // 循环已经把所有 dx 累加进 pen_x，不能再额外加一次末字符步进。
-        let style = TextStyle { family: "Arial".into(), weight: 400, italic: false, height: -20 };
+        let style = TextStyle {
+            family: "Arial".into(),
+            weight: 400,
+            italic: false,
+            height: -20,
+        };
         let dx = [10.0_f64, 12.0, 14.0];
         let outlined = outline_text(&style, "ABC", false, Some(&dx)).expect("应有可用字体");
-        assert!((outlined.advance - 36.0).abs() < 1e-6, "期望总宽 36，实际 {}", outlined.advance);
+        assert!(
+            (outlined.advance - 36.0).abs() < 1e-6,
+            "期望总宽 36，实际 {}",
+            outlined.advance
+        );
     }
 
     #[test]
@@ -625,7 +736,11 @@ mod tests {
             "chineset",
         ] {
             let names = alias_candidates(name);
-            assert_eq!(names.first().map(String::as_str), Some("Microsoft YaHei"), "{name} 应优先映射到微软雅黑");
+            assert_eq!(
+                names.first().map(String::as_str),
+                Some("Microsoft YaHei"),
+                "{name} 应优先映射到微软雅黑"
+            );
             assert!(
                 !names.iter().any(|n| n.to_lowercase().ends_with(".shx")),
                 "{name} 不应保留无法加载的 .shx 候选：{names:?}"
@@ -635,8 +750,20 @@ mod tests {
 
     #[test]
     fn shx_text_outlines_to_clean_closed_curves() {
-        for family in ["simplex.shx", "HZTXT.SHX", "romans.shx", "gbcbig.shx", "tssdeng.shx", "gbenor.shx"] {
-            let style = TextStyle { family: family.into(), weight: 400, italic: false, height: -40 };
+        for family in [
+            "simplex.shx",
+            "HZTXT.SHX",
+            "romans.shx",
+            "gbcbig.shx",
+            "tssdeng.shx",
+            "gbenor.shx",
+        ] {
+            let style = TextStyle {
+                family: family.into(),
+                weight: 400,
+                italic: false,
+                height: -40,
+            };
             let outlined = outline_text(&style, "中文 ABC 123", false, None)
                 .unwrap_or_else(|| panic!("{family} 应能解析到可用字体"));
             assert!(!outlined.path.is_empty(), "{family} 应生成非空字形轮廓");
@@ -650,7 +777,8 @@ mod tests {
                 match cmd {
                     crate::converter::PathCmd::MoveTo(..) => moves += 1,
                     crate::converter::PathCmd::Close => closes += 1,
-                    crate::converter::PathCmd::QuadTo(..) | crate::converter::PathCmd::CubicTo(..) => curves += 1,
+                    crate::converter::PathCmd::QuadTo(..)
+                    | crate::converter::PathCmd::CubicTo(..) => curves += 1,
                     _ => {}
                 }
             }
@@ -663,7 +791,12 @@ mod tests {
     #[test]
     fn legacy_serif_names_render_with_modern_sans() {
         for family in ["宋体", "新宋体", "仿宋", "SimSun", "NSimSun", "FangSong"] {
-            let style = TextStyle { family: family.into(), weight: 400, italic: false, height: -40 };
+            let style = TextStyle {
+                family: family.into(),
+                weight: 400,
+                italic: false,
+                height: -40,
+            };
             let outlined = outline_text(&style, "中文测试", false, None)
                 .unwrap_or_else(|| panic!("{family} 应能解析到可用字体"));
             assert!(!outlined.path.is_empty(), "{family} 应生成非空轮廓");
@@ -686,7 +819,12 @@ mod tests {
             ("Segoe UI", "ABC 123"),
             ("Times New Roman", "ABC 123"),
         ] {
-            let style = TextStyle { family: family.into(), weight: 400, italic: false, height: -24 };
+            let style = TextStyle {
+                family: family.into(),
+                weight: 400,
+                italic: false,
+                height: -24,
+            };
             let outlined = outline_text(&style, text, false, None)
                 .unwrap_or_else(|| panic!("{family} 应能解析到可用字体"));
             assert!(!outlined.path.is_empty(), "{family} 应生成非空轮廓");
@@ -696,8 +834,14 @@ mod tests {
 
     #[test]
     fn css_font_family_maps_legacy_names_to_sans() {
-        assert_eq!(css_font_family("宋体"), "Microsoft YaHei, DengXian, SimHei, sans-serif");
-        assert_eq!(css_font_family("simplex.shx"), "Microsoft YaHei, DengXian, SimHei, sans-serif");
+        assert_eq!(
+            css_font_family("宋体"),
+            "Microsoft YaHei, DengXian, SimHei, sans-serif"
+        );
+        assert_eq!(
+            css_font_family("simplex.shx"),
+            "Microsoft YaHei, DengXian, SimHei, sans-serif"
+        );
         assert_eq!(css_font_family("Arial"), "Arial, sans-serif");
         assert_eq!(css_font_family(""), "sans-serif");
         assert_eq!(css_font_family("sans-serif"), "sans-serif");

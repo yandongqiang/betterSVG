@@ -8,6 +8,7 @@ mod app;
 mod model;
 mod render;
 mod settings;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -27,12 +28,15 @@ fn main() -> Result<(), cpui::Error> {
         .bind("ctrl-s", Command::SaveSvg)
         .bind("ctrl-c", Command::CopySvg);
 
-    let options = Options::new("betterSVG - CAD 剪贴板转 SVG")
+    let mut options = Options::new("betterSVG - CAD 剪贴板转 SVG")
         .size(1180, 780)
         .min_size(920, 620)
         .centered()
         .locale(Locale::zh_cn())
         .keymap(keymap);
+    if let Ok(icon) = cpui::Bitmap::from_png(include_bytes!("../assets/icon.png")) {
+        options = options.icon(icon);
+    }
 
     cpui::run(options, application)
 }

@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 
 use bettersvg::converter::{
-    BackgroundMode, ConvertOptions, FillColorMode, ImageSizeMode, LineWidthMode, UnitSystem, convert_emf, convert_wmf,
-    parse_emf, parse_wmf, render_svg,
+    BackgroundMode, ConvertOptions, FillColorMode, ImageSizeMode, LineWidthMode, UnitSystem,
+    convert_emf, convert_wmf, parse_emf, parse_wmf, render_svg,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("读取样例 {} 失败：{e}", path.display()))
 }
 
@@ -27,13 +29,20 @@ fn render_png(svg: &str, path: &std::path::Path, width_px: u32) {
     let height_px = (size.height() * scale).round().max(1.0) as u32;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width_px, height_px).unwrap();
     pixmap.fill(resvg::tiny_skia::Color::WHITE);
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     pixmap.save_png(path).unwrap();
 }
 
 #[test]
 fn converts_samples_and_dumps_output() {
-    for (name, stem) in [("sample_emfonly.emf", "sample_emfonly"), ("sample_dual.emf", "sample_dual")] {
+    for (name, stem) in [
+        ("sample_emfonly.emf", "sample_emfonly"),
+        ("sample_dual.emf", "sample_dual"),
+    ] {
         let bytes = fixture(name);
         let drawing = parse_emf(&bytes).expect("样例应当可以解析");
         println!(
@@ -52,7 +61,11 @@ fn converts_samples_and_dumps_output() {
             drawing.warnings,
             drawing.stats.unsupported,
         );
-        let options = ConvertOptions { trim: false, background: BackgroundMode::White, ..Default::default() };
+        let options = ConvertOptions {
+            trim: false,
+            background: BackgroundMode::White,
+            ..Default::default()
+        };
         let output = render_svg(&drawing, &options);
         assert!(output.shape_count > 0, "应该至少有一条图形");
         assert_eq!(drawing.fallback_texts, 0, "系统字体可用时不应退回 SVG 文本");
@@ -94,7 +107,11 @@ fn converts_wmf_sample_natively() {
     );
     let full = convert_wmf(
         &bytes,
-        &ConvertOptions { trim: false, background: BackgroundMode::White, ..Default::default() },
+        &ConvertOptions {
+            trim: false,
+            background: BackgroundMode::White,
+            ..Default::default()
+        },
     )
     .expect("原生 WMF 应当能生成 SVG");
     assert!(full.svg.contains("<svg"));
@@ -112,7 +129,12 @@ fn converts_wmf_sample_via_system_conversion() {
     let drawing = parse_emf(&emf).expect("转换后的 EMF 应当可以解析");
     println!(
         "[sample.wmf] page={:.2}x{:.2}mm shapes={} texts={} fallback={} warnings={:?}",
-        drawing.page_width_mm, drawing.page_height_mm, drawing.stats.shapes, drawing.stats.texts, drawing.fallback_texts, drawing.warnings,
+        drawing.page_width_mm,
+        drawing.page_height_mm,
+        drawing.stats.shapes,
+        drawing.stats.texts,
+        drawing.fallback_texts,
+        drawing.warnings,
     );
     assert!(drawing.stats.shapes > 0, "WMF 样例应当包含矢量图形");
     assert!(drawing.stats.texts > 0, "WMF 样例应当包含文字");
@@ -123,7 +145,15 @@ fn converts_wmf_sample_via_system_conversion() {
         drawing.page_width_mm,
         drawing.page_height_mm,
     );
-    let output = convert_emf(&emf, &ConvertOptions { trim: false, background: BackgroundMode::White, ..Default::default() }).unwrap();
+    let output = convert_emf(
+        &emf,
+        &ConvertOptions {
+            trim: false,
+            background: BackgroundMode::White,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!(output.shape_count > 0);
     let trimmed = convert_emf(&emf, &ConvertOptions::default()).unwrap();
     assert!(trimmed.trimmed);
@@ -149,7 +179,11 @@ fn betterwmf_options_render_real_sample() {
     let output = render_svg(&drawing, &options);
     assert!(output.shape_count > 0);
     assert!(output.svg.contains("rotate(15 "), "应包含旋转变换");
-    assert!((output.width_mm - 152.4).abs() < 0.01, "指定宽度应为 6 英寸 = 152.4 mm，实际 {}", output.width_mm);
+    assert!(
+        (output.width_mm - 152.4).abs() < 0.01,
+        "指定宽度应为 6 英寸 = 152.4 mm，实际 {}",
+        output.width_mm
+    );
     // 生成的 SVG 必须仍可被标准 SVG 渲染器解析。
     let mut usvg_options = resvg::usvg::Options::default();
     usvg_options.fontdb_mut().load_system_fonts();
@@ -160,16 +194,37 @@ fn betterwmf_options_render_real_sample() {
 fn trim_keeps_margin_around_content() {
     let bytes = fixture("sample_emfonly.emf");
     let drawing = parse_emf(&bytes).unwrap();
-    let options = ConvertOptions { trim: true, margin_mm: 2.0, ..Default::default() };
+    let options = ConvertOptions {
+        trim: true,
+        margin_mm: 2.0,
+        ..Default::default()
+    };
     let trimmed = convert_emf(&bytes, &options).unwrap();
     assert!(trimmed.trimmed);
     let bounds = drawing.content_bounds().unwrap();
-    println!("content bounds: {bounds:?}, page: {}x{}", drawing.page_width_mm, drawing.page_height_mm);
+    println!(
+        "content bounds: {bounds:?}, page: {}x{}",
+        drawing.page_width_mm, drawing.page_height_mm
+    );
     assert!((trimmed.view_width_mm - (bounds.width() + 4.0)).abs() < 0.01);
     assert!((trimmed.view_height_mm - (bounds.height() + 4.0)).abs() < 0.01);
-    assert!(bounds.width() < drawing.page_width_mm, "样例内容宽度应小于页面宽度");
-    let full = convert_emf(&bytes, &ConvertOptions { trim: false, ..Default::default() }).unwrap();
+    assert!(
+        bounds.width() < drawing.page_width_mm,
+        "样例内容宽度应小于页面宽度"
+    );
+    let full = convert_emf(
+        &bytes,
+        &ConvertOptions {
+            trim: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!(!full.trimmed);
     assert!((full.width_mm - drawing.page_width_mm).abs() < 0.01);
-    render_png(&trimmed.svg, &out_dir().join("sample_emfonly_trimmed.png"), 1200);
+    render_png(
+        &trimmed.svg,
+        &out_dir().join("sample_emfonly_trimmed.png"),
+        1200,
+    );
 }

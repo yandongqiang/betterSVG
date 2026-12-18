@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use super::text::{estimate_text_width, outline_text, TextStyle};
+use super::text::{TextStyle, estimate_text_width, outline_text};
 use super::{
-    Bounds, ConvertError, Drawing, FillRule, Item, LineCap, LineJoin, Matrix, Paint, ParseStats, Path, Result, Rgb, Shape,
-    SourceKind, StrokeStyle, TextItem,
+    Bounds, ConvertError, Drawing, FillRule, Item, LineCap, LineJoin, Matrix, Paint, ParseStats,
+    Path, Result, Rgb, Shape, SourceKind, StrokeStyle, TextItem,
 };
 
 const EMR_HEADER: u32 = 1;
@@ -166,23 +166,33 @@ struct EmfHeader {
 }
 
 pub(crate) fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?))
+    Some(u16::from_le_bytes(
+        bytes.get(offset..offset + 2)?.try_into().ok()?,
+    ))
 }
 
 pub(crate) fn i16_at(bytes: &[u8], offset: usize) -> Option<i16> {
-    Some(i16::from_le_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?))
+    Some(i16::from_le_bytes(
+        bytes.get(offset..offset + 2)?.try_into().ok()?,
+    ))
 }
 
 pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
 pub(crate) fn i32_at(bytes: &[u8], offset: usize) -> Option<i32> {
-    Some(i32::from_le_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?))
+    Some(i32::from_le_bytes(
+        bytes.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
 fn f32_at(bytes: &[u8], offset: usize) -> Option<f32> {
-    Some(f32::from_le_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?))
+    Some(f32::from_le_bytes(
+        bytes.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
 fn rect_at(bytes: &[u8], offset: usize) -> Option<RectI> {
@@ -236,13 +246,28 @@ fn parse_header(bytes: &[u8]) -> Result<EmfHeader> {
     if u32_at(bytes, 40) != Some(0x464D_4520) {
         return Err(ConvertError::NotMetafile("EMF 签名不匹配"));
     }
-    let bounds = rect_at(bytes, 8).ok_or_else(|| ConvertError::InvalidData("缺少图形边界".into()))?;
-    let frame = rect_at(bytes, 24).ok_or_else(|| ConvertError::InvalidData("缺少页面尺寸".into()))?;
+    let bounds =
+        rect_at(bytes, 8).ok_or_else(|| ConvertError::InvalidData("缺少图形边界".into()))?;
+    let frame =
+        rect_at(bytes, 24).ok_or_else(|| ConvertError::InvalidData("缺少页面尺寸".into()))?;
     let n_handles = u16_at(bytes, 56).unwrap_or(0) as u32;
     let n_records = u32_at(bytes, 52).unwrap_or(0);
-    let device = (i32_at(bytes, 72).unwrap_or(0), i32_at(bytes, 76).unwrap_or(0));
-    let millimeters = (i32_at(bytes, 80).unwrap_or(0), i32_at(bytes, 84).unwrap_or(0));
-    Ok(EmfHeader { bounds, frame, device, millimeters, n_handles, n_records })
+    let device = (
+        i32_at(bytes, 72).unwrap_or(0),
+        i32_at(bytes, 76).unwrap_or(0),
+    );
+    let millimeters = (
+        i32_at(bytes, 80).unwrap_or(0),
+        i32_at(bytes, 84).unwrap_or(0),
+    );
+    Ok(EmfHeader {
+        bounds,
+        frame,
+        device,
+        millimeters,
+        n_handles,
+        n_records,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -309,7 +334,13 @@ struct FontDef {
 
 impl Default for FontDef {
     fn default() -> Self {
-        Self { height: -12, escapement: 0, weight: 400, italic: false, family: "Segoe UI".into() }
+        Self {
+            height: -12,
+            escapement: 0,
+            weight: 400,
+            italic: false,
+            family: "Segoe UI".into(),
+        }
     }
 }
 
@@ -423,7 +454,10 @@ impl Player {
     fn finish(self) -> Drawing {
         let mut warnings = self.warnings;
         if self.has_emf_plus && self.items.is_empty() {
-            warnings.push("图形只包含 EMF+ 记录，当前版本无法解析；可尝试在 CAD 中改用 EMF 或 WMF 复制。".into());
+            warnings.push(
+                "图形只包含 EMF+ 记录，当前版本无法解析；可尝试在 CAD 中改用 EMF 或 WMF 复制。"
+                    .into(),
+            );
         }
         if self.fallback_texts > 0 {
             warnings.push(format!(
@@ -446,16 +480,30 @@ impl Player {
     }
 
     fn play(&mut self, bytes: &[u8]) {
+        const MAX_EMF_RECORDS: usize = 500_000;
         let mut offset = 0usize;
+        let mut record_count = 0usize;
         while offset + 8 <= bytes.len() {
-            let Some(kind) = u32_at(bytes, offset) else { break };
-            let Some(size) = u32_at(bytes, offset + 4) else { break };
+            if record_count >= MAX_EMF_RECORDS {
+                break;
+            }
+            record_count += 1;
+            let Some(kind) = u32_at(bytes, offset) else {
+                break;
+            };
+            let Some(size) = u32_at(bytes, offset + 4) else {
+                break;
+            };
             let size = size as usize;
-            if size < 8 || offset + size > bytes.len() {
+            let Some(end) = offset.checked_add(size) else {
+                self.stats.skipped_records += 1;
+                break;
+            };
+            if size < 8 || size % 4 != 0 || end > bytes.len() {
                 self.stats.skipped_records += 1;
                 break;
             }
-            let record = &bytes[offset..offset + size];
+            let record = &bytes[offset..end];
             self.stats.records += 1;
             if kind == EMR_EOF {
                 break;
@@ -463,10 +511,13 @@ impl Player {
             if self.handle_record(kind, record).is_none() {
                 self.stats.skipped_records += 1;
             }
-            offset += size;
+            offset = end;
         }
         if self.stats.skipped_records > 0 {
-            self.warnings.push(format!("有 {} 条记录无法解析，已跳过。", self.stats.skipped_records));
+            self.warnings.push(format!(
+                "有 {} 条记录无法解析，已跳过。",
+                self.stats.skipped_records
+            ));
         }
     }
 
@@ -488,16 +539,33 @@ impl Player {
     fn effective(&self) -> Matrix {
         // 逻辑坐标依次经过：世界变换 → 映射模式 → 设备像素到毫米。
         // 注意 `a.then(b)` 表示矩阵乘积 a·b，先作用的是 b。
-        self.device_to_page.then(self.mapping_matrix()).then(self.dc.world)
+        self.device_to_page
+            .then(self.mapping_matrix())
+            .then(self.dc.world)
     }
 
     fn mapping_matrix(&self) -> Matrix {
         let m = &self.dc.mapping;
-        let wx = if m.window_ext.0.abs() < 1e-12 { 1.0 } else { m.window_ext.0 };
-        let wy = if m.window_ext.1.abs() < 1e-12 { 1.0 } else { m.window_ext.1 };
+        let wx = if m.window_ext.0.abs() < 1e-12 {
+            1.0
+        } else {
+            m.window_ext.0
+        };
+        let wy = if m.window_ext.1.abs() < 1e-12 {
+            1.0
+        } else {
+            m.window_ext.1
+        };
         let sx = m.viewport_ext.0 / wx;
         let sy = m.viewport_ext.1 / wy;
-        Matrix::new(sx, 0.0, 0.0, sy, m.viewport_org.0 - m.window_org.0 * sx, m.viewport_org.1 - m.window_org.1 * sy)
+        Matrix::new(
+            sx,
+            0.0,
+            0.0,
+            sy,
+            m.viewport_org.0 - m.window_org.0 * sx,
+            m.viewport_org.1 - m.window_org.1 * sy,
+        )
     }
 
     fn default_extents(&self, mode: u32) -> ((f64, f64), (f64, f64)) {
@@ -507,16 +575,28 @@ impl Player {
             (1280.0, 800.0)
         };
         let mm = if self.header.millimeters.0 > 0 && self.header.millimeters.1 > 0 {
-            (self.header.millimeters.0 as f64, self.header.millimeters.1 as f64)
+            (
+                self.header.millimeters.0 as f64,
+                self.header.millimeters.1 as f64,
+            )
         } else {
             (dev.0 * 25.4 / 96.0, dev.1 * 25.4 / 96.0)
         };
         match mode {
             2 => ((mm.0 * 10.0, mm.1 * 10.0), (dev.0, -dev.1)),
             3 => ((mm.0 * 100.0, mm.1 * 100.0), (dev.0, -dev.1)),
-            4 => ((mm.0 * 1000.0 / 254.0, mm.1 * 1000.0 / 254.0), (dev.0, -dev.1)),
-            5 => ((mm.0 * 10000.0 / 254.0, mm.1 * 10000.0 / 254.0), (dev.0, -dev.1)),
-            6 => ((mm.0 * 14400.0 / 254.0, mm.1 * 14400.0 / 254.0), (dev.0, -dev.1)),
+            4 => (
+                (mm.0 * 1000.0 / 254.0, mm.1 * 1000.0 / 254.0),
+                (dev.0, -dev.1),
+            ),
+            5 => (
+                (mm.0 * 10000.0 / 254.0, mm.1 * 10000.0 / 254.0),
+                (dev.0, -dev.1),
+            ),
+            6 => (
+                (mm.0 * 14400.0 / 254.0, mm.1 * 14400.0 / 254.0),
+                (dev.0, -dev.1),
+            ),
             7 | 8 => ((mm.0 * 10.0, mm.1 * 10.0), (dev.0, -dev.1)),
             _ => ((1.0, 1.0), (1.0, 1.0)),
         }
@@ -541,7 +621,11 @@ impl Player {
                 if count < 4 {
                     return Some(());
                 }
-                let points = if wide16 { points16(rec, 28, count)? } else { points32(rec, 28, count)? };
+                let points = if wide16 {
+                    points16(rec, 28, count)?
+                } else {
+                    points32(rec, 28, count)?
+                };
                 self.draw_bezier(&points, false);
             }
             EMR_POLYBEZIERTO | EMR_POLYBEZIERTO16 => {
@@ -550,20 +634,32 @@ impl Player {
                 if count < 3 {
                     return Some(());
                 }
-                let points = if wide16 { points16(rec, 28, count)? } else { points32(rec, 28, count)? };
+                let points = if wide16 {
+                    points16(rec, 28, count)?
+                } else {
+                    points32(rec, 28, count)?
+                };
                 self.draw_bezier(&points, true);
             }
             EMR_POLYLINE | EMR_POLYLINE16 | EMR_POLYLINETO | EMR_POLYLINETO16 => {
                 let wide16 = matches!(kind, EMR_POLYLINE16 | EMR_POLYLINETO16);
                 let to_current = matches!(kind, EMR_POLYLINETO | EMR_POLYLINETO16);
                 let count = u32_at(rec, 24)? as usize;
-                let points = if wide16 { points16(rec, 28, count)? } else { points32(rec, 28, count)? };
+                let points = if wide16 {
+                    points16(rec, 28, count)?
+                } else {
+                    points32(rec, 28, count)?
+                };
                 self.draw_polyline(&points, to_current);
             }
             EMR_POLYGON | EMR_POLYGON16 => {
                 let wide16 = kind == EMR_POLYGON16;
                 let count = u32_at(rec, 24)? as usize;
-                let points = if wide16 { points16(rec, 28, count)? } else { points32(rec, 28, count)? };
+                let points = if wide16 {
+                    points16(rec, 28, count)?
+                } else {
+                    points32(rec, 28, count)?
+                };
                 self.draw_polygon(&points);
             }
             EMR_POLYPOLYLINE | EMR_POLYPOLYLINE16 | EMR_POLYPOLYGON | EMR_POLYPOLYGON16 => {
@@ -574,11 +670,15 @@ impl Player {
                 if n_polys > 1_000_000 || total > 5_000_000 {
                     return None;
                 }
+                let counts_bytes = n_polys.checked_mul(4)?;
+                let points_offset = 32usize.checked_add(counts_bytes)?;
+                if points_offset > rec.len() {
+                    return None;
+                }
                 let mut counts = Vec::with_capacity(n_polys);
                 for i in 0..n_polys {
                     counts.push(u32_at(rec, 32 + i * 4)? as usize);
                 }
-                let points_offset = 32 + n_polys * 4;
                 let points = if wide16 {
                     points16(rec, points_offset, total)?
                 } else {
@@ -650,12 +750,15 @@ impl Player {
                 self.dc.arc_clockwise = u32_at(rec, 8)? == 2;
             }
             EMR_SAVEDC => {
-                self.saved_dc.push(self.dc.clone());
+                const MAX_DC_DEPTH: usize = 256;
+                if self.saved_dc.len() < MAX_DC_DEPTH {
+                    self.saved_dc.push(self.dc.clone());
+                }
             }
             EMR_RESTOREDC => {
                 let relative = i32_at(rec, 8)?;
                 if relative < 0 {
-                    let steps = (-relative) as usize;
+                    let steps = relative.unsigned_abs() as usize;
                     if steps > 0 && steps <= self.saved_dc.len() {
                         for _ in 0..steps - 1 {
                             self.saved_dc.pop();
@@ -673,7 +776,7 @@ impl Player {
                 }
             }
             EMR_SETWORLDTRANSFORM => {
-                self.dc.world = Matrix::new(
+                let m = Matrix::new(
                     f32_at(rec, 8)? as f64,
                     f32_at(rec, 12)? as f64,
                     f32_at(rec, 16)? as f64,
@@ -681,6 +784,9 @@ impl Player {
                     f32_at(rec, 24)? as f64,
                     f32_at(rec, 28)? as f64,
                 );
+                if matrix_is_valid(m) {
+                    self.dc.world = m;
+                }
             }
             EMR_MODIFYWORLDTRANSFORM => {
                 let xform = Matrix::new(
@@ -691,12 +797,19 @@ impl Player {
                     f32_at(rec, 24)? as f64,
                     f32_at(rec, 28)? as f64,
                 );
-                self.dc.world = match u32_at(rec, 32)? {
-                    1 => Matrix::IDENTITY,
-                    2 => xform.then(self.dc.world),
-                    3 => self.dc.world.then(xform),
-                    _ => xform,
-                };
+                let mode = u32_at(rec, 32)?;
+                if mode == 1 {
+                    self.dc.world = Matrix::IDENTITY;
+                } else if matrix_is_valid(xform) {
+                    let next = match mode {
+                        2 => xform.then(self.dc.world),
+                        3 => self.dc.world.then(xform),
+                        _ => xform,
+                    };
+                    if matrix_is_valid(next) {
+                        self.dc.world = next;
+                    }
+                }
             }
             EMR_SELECTOBJECT => {
                 self.select_object(u32_at(rec, 8)?);
@@ -767,19 +880,33 @@ impl Player {
             }
             EMR_LINETO => {
                 let to = (i32_at(rec, 8)? as f64, i32_at(rec, 12)? as f64);
-                let from = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+                let from = if self.dc.pos_valid {
+                    self.dc.current_pos
+                } else {
+                    (0.0, 0.0)
+                };
                 self.dc.current_pos = to;
                 self.dc.pos_valid = true;
                 self.line_to(from, to);
             }
             EMR_RECTANGLE => {
                 let rect = rect_at(rec, 8)?;
-                let path = logical_rect(rect.left as f64, rect.top as f64, rect.right as f64, rect.bottom as f64);
+                let path = logical_rect(
+                    rect.left as f64,
+                    rect.top as f64,
+                    rect.right as f64,
+                    rect.bottom as f64,
+                );
                 self.commit_filled(&path);
             }
             EMR_ELLIPSE => {
                 let rect = rect_at(rec, 8)?;
-                let path = logical_ellipse(rect.left as f64, rect.top as f64, rect.right as f64, rect.bottom as f64);
+                let path = logical_ellipse(
+                    rect.left as f64,
+                    rect.top as f64,
+                    rect.right as f64,
+                    rect.bottom as f64,
+                );
                 self.commit_filled(&path);
             }
             EMR_ROUNDRECT => {
@@ -852,11 +979,21 @@ impl Player {
                 }
             }
             EMR_FILLPATH | EMR_STROKEANDFILLPATH | EMR_STROKEPATH => {
-                let Some(path) = self.current_path.take() else { return Some(()) };
+                let Some(path) = self.current_path.take() else {
+                    return Some(());
+                };
                 self.in_path_bracket = false;
                 self.path_needs_move = true;
-                let fill = if kind == EMR_STROKEPATH { None } else { self.current_fill() };
-                let stroke = if kind == EMR_FILLPATH { None } else { self.current_stroke(self.effective()) };
+                let fill = if kind == EMR_STROKEPATH {
+                    None
+                } else {
+                    self.current_fill()
+                };
+                let stroke = if kind == EMR_FILLPATH {
+                    None
+                } else {
+                    self.current_stroke(self.effective())
+                };
                 let rule = self.dc.fill_rule;
                 self.push_shape(path, fill, stroke, rule);
             }
@@ -904,8 +1041,14 @@ impl Player {
                     self.has_emf_plus = true;
                 }
             }
-            EMR_BITBLT | EMR_STRETCHBLT | EMR_MASKBLT | EMR_PLGBLT | EMR_SETDIBITSTODEVICE | EMR_STRETCHDIBITS
-            | EMR_ALPHABLEND | EMR_TRANSPARENTBLT => {
+            EMR_BITBLT
+            | EMR_STRETCHBLT
+            | EMR_MASKBLT
+            | EMR_PLGBLT
+            | EMR_SETDIBITSTODEVICE
+            | EMR_STRETCHDIBITS
+            | EMR_ALPHABLEND
+            | EMR_TRANSPARENTBLT => {
                 self.note_once("嵌入位图");
             }
             EMR_FILLRGN | EMR_FRAMERGN | EMR_INVERTRGN | EMR_PAINTRGN => {
@@ -973,7 +1116,11 @@ impl Player {
     fn current_fill(&self) -> Option<Paint> {
         match &self.dc.brush {
             Brush::Solid(color) => Some(Paint::solid(*color)),
-            Brush::Hatch(color) => Some(Paint { color: *color, opacity: 0.28, ink: false }),
+            Brush::Hatch(color) => Some(Paint {
+                color: *color,
+                opacity: 0.28,
+                ink: false,
+            }),
             Brush::Pattern => None,
             Brush::Null => None,
         }
@@ -993,13 +1140,19 @@ impl Player {
             PenWidth::Cosmetic => self.device_px_mm,
             PenWidth::Logical => {
                 let scaled = pen.width_logical.abs() * effective.mean_scale();
-                if scaled > 1e-9 { scaled } else { self.device_px_mm }
+                if scaled > 1e-9 {
+                    scaled
+                } else {
+                    self.device_px_mm
+                }
             }
         };
         let dash_mm = match &pen.dash {
             DashPattern::Solid => Vec::new(),
             DashPattern::DevicePx(values) => values.iter().map(|v| v * self.device_px_mm).collect(),
-            DashPattern::Logical(values) => values.iter().map(|v| v * effective.mean_scale()).collect(),
+            DashPattern::Logical(values) => {
+                values.iter().map(|v| v * effective.mean_scale()).collect()
+            }
         };
         Some(StrokeStyle {
             color,
@@ -1011,7 +1164,13 @@ impl Player {
         })
     }
 
-    fn push_shape(&mut self, path: Path, fill: Option<Paint>, stroke: Option<StrokeStyle>, fill_rule: FillRule) {
+    fn push_shape(
+        &mut self,
+        path: Path,
+        fill: Option<Paint>,
+        stroke: Option<StrokeStyle>,
+        fill_rule: FillRule,
+    ) {
         if path.is_empty() || (fill.is_none() && stroke.is_none()) {
             return;
         }
@@ -1022,7 +1181,13 @@ impl Player {
             self.stats.strokes += 1;
         }
         self.stats.shapes += 1;
-        self.items.push(Item::Shape(Shape { path, fill, stroke, fill_rule, clip: self.dc.clip }));
+        self.items.push(Item::Shape(Shape {
+            path,
+            fill,
+            stroke,
+            fill_rule,
+            clip: self.dc.clip,
+        }));
     }
 
     // ---------------------------------------------------------------------
@@ -1132,13 +1297,18 @@ impl Player {
         let path = self.current_path.take();
         self.in_path_bracket = false;
         self.path_needs_move = true;
-        let Some(bounds) = path.and_then(|path| path.bounds) else { return };
+        let Some(bounds) = path.and_then(|path| path.bounds) else {
+            return;
+        };
         self.apply_clip_mode(mode, bounds);
     }
 
     /// EMR_EXCLUDECLIPRECT：从当前裁剪区域中排除矩形，用最大剩余矩形近似。
     fn exclude_clip(&mut self, cut: Bounds) {
-        let current = self.dc.clip.unwrap_or_else(|| Bounds::new(0.0, 0.0, self.page_width_mm, self.page_height_mm));
+        let current = self
+            .dc
+            .clip
+            .unwrap_or_else(|| Bounds::new(0.0, 0.0, self.page_width_mm, self.page_height_mm));
         if current.is_empty() {
             return;
         }
@@ -1162,7 +1332,10 @@ impl Player {
             if b.is_empty() {
                 return;
             }
-            if best.map(|old| b.width() * b.height() > old.width() * old.height()).unwrap_or(true) {
+            if best
+                .map(|old| b.width() * b.height() > old.width() * old.height())
+                .unwrap_or(true)
+            {
                 best = Some(b);
             }
         };
@@ -1198,7 +1371,8 @@ impl Player {
                 max_y: current.max_y,
             });
         }
-        self.dc.clip = Some(best.unwrap_or_else(|| Bounds::from_point(current.min_x, current.min_y)));
+        self.dc.clip =
+            Some(best.unwrap_or_else(|| Bounds::from_point(current.min_x, current.min_y)));
     }
 
     /// EMR_OFFSETCLIPRGN：按逻辑坐标偏移量平移当前裁剪矩形。
@@ -1207,7 +1381,9 @@ impl Player {
             return;
         }
         let (vx, vy) = self.effective().apply_vec(dx, dy);
-        let Some(clip) = self.dc.clip.as_mut() else { return };
+        let Some(clip) = self.dc.clip.as_mut() else {
+            return;
+        };
         clip.min_x += vx;
         clip.max_x += vx;
         clip.min_y += vy;
@@ -1282,7 +1458,11 @@ impl Player {
             if let Some(path) = self.current_path.as_mut() {
                 // 折线总是开始一个新的子路径：POLYLINETO 从当前点开始，POLYLINE 从首点开始。
                 let start = if to_current {
-                    if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) }
+                    if self.dc.pos_valid {
+                        self.dc.current_pos
+                    } else {
+                        (0.0, 0.0)
+                    }
                 } else {
                     points[0]
                 };
@@ -1298,7 +1478,11 @@ impl Player {
             let matrix = self.effective();
             let mut path = Path::new();
             if to_current {
-                let current = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+                let current = if self.dc.pos_valid {
+                    self.dc.current_pos
+                } else {
+                    (0.0, 0.0)
+                };
                 let p = matrix.apply(current.0, current.1);
                 path.move_to(p.0, p.1);
             } else {
@@ -1335,11 +1519,14 @@ impl Player {
         let mut logical = Path::new();
         let mut cursor = 0usize;
         for &count in counts {
-            if count == 0 || cursor + count > points.len() {
+            let Some(end) = cursor.checked_add(count) else {
+                break;
+            };
+            if count == 0 || end > points.len() {
                 break;
             }
-            let sub = &points[cursor..cursor + count];
-            cursor += count;
+            let sub = &points[cursor..end];
+            cursor = end;
             if sub.is_empty() {
                 continue;
             }
@@ -1364,7 +1551,11 @@ impl Player {
         }
         let matrix = self.effective();
         let (start, rest) = if to_current {
-            let current = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+            let current = if self.dc.pos_valid {
+                self.dc.current_pos
+            } else {
+                (0.0, 0.0)
+            };
             (current, points)
         } else {
             if points.len() < 4 {
@@ -1452,14 +1643,19 @@ impl Player {
         ) else {
             return;
         };
-        let current = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+        let current = if self.dc.pos_valid {
+            self.dc.current_pos
+        } else {
+            (0.0, 0.0)
+        };
         let mut path = Path::new();
         // 路径括号内沿用已有子路径时不能插入 MoveTo，否则会把正在构建的图形拆开。
         let need_move = !self.in_path_bracket || self.path_needs_move;
         if need_move {
             path.move_to(current.0, current.1);
         }
-        let same = (current.0 - geom.start.0).abs() < 1e-9 && (current.1 - geom.start.1).abs() < 1e-9;
+        let same =
+            (current.0 - geom.start.0).abs() < 1e-9 && (current.1 - geom.start.1).abs() < 1e-9;
         if !same {
             path.line_to(geom.start.0, geom.start.1);
         }
@@ -1484,13 +1680,18 @@ impl Player {
             Some(geom) => geom,
             None => return,
         };
-        let current = if self.dc.pos_valid { self.dc.current_pos } else { (0.0, 0.0) };
+        let current = if self.dc.pos_valid {
+            self.dc.current_pos
+        } else {
+            (0.0, 0.0)
+        };
         let mut path = Path::new();
         let need_move = !self.in_path_bracket || self.path_needs_move;
         if need_move {
             path.move_to(current.0, current.1);
         }
-        let same = (current.0 - geom.start.0).abs() < 1e-9 && (current.1 - geom.start.1).abs() < 1e-9;
+        let same =
+            (current.0 - geom.start.0).abs() < 1e-9 && (current.1 - geom.start.1).abs() < 1e-9;
         if !same {
             path.line_to(geom.start.0, geom.start.1);
         }
@@ -1531,30 +1732,46 @@ impl Player {
     fn draw_text(&mut self, rec: &[u8], wide: bool) {
         let Some(x) = i32_at(rec, 36) else { return };
         let Some(y) = i32_at(rec, 40) else { return };
-        let Some(n_chars) = u32_at(rec, 44) else { return };
-        let Some(string_offset) = u32_at(rec, 48) else { return };
-        let Some(options) = u32_at(rec, 52) else { return };
-        let Some(dx_offset) = u32_at(rec, 72) else { return };
+        let Some(n_chars) = u32_at(rec, 44) else {
+            return;
+        };
+        let Some(string_offset) = u32_at(rec, 48) else {
+            return;
+        };
+        let Some(options) = u32_at(rec, 52) else {
+            return;
+        };
+        let Some(dx_offset) = u32_at(rec, 72) else {
+            return;
+        };
         let n_chars = n_chars as usize;
         if n_chars == 0 || n_chars > 1_000_000 {
             return;
         }
         let string_offset = string_offset as usize;
         let bytes_per_char = if wide { 2 } else { 1 };
-        let Some(string_end) = string_offset.checked_add(n_chars.saturating_mul(bytes_per_char)) else { return };
+        let Some(string_end) = string_offset.checked_add(n_chars.saturating_mul(bytes_per_char))
+        else {
+            return;
+        };
         if string_end > rec.len() {
             return;
         }
         let raw = &rec[string_offset..string_end];
         let glyph_indices = options & ETO_GLYPH_INDEX != 0;
         let text = if wide {
-            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let units: Vec<u16> = raw
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
             if glyph_indices {
                 // 字形索引必须逐个 u16 原样保留。UTF-16 lossy 解码会把代理区索引
                 // 替换成 U+FFFD 或合并成代理对，导致 outline_text 取到错误字形。
                 encode_glyph_indices(&units)
             } else {
-                String::from_utf16_lossy(&units).trim_end_matches('\0').to_string()
+                String::from_utf16_lossy(&units)
+                    .trim_end_matches('\0')
+                    .to_string()
             }
         } else {
             decode_ansi(raw).trim_end_matches('\0').to_string()
@@ -1572,7 +1789,11 @@ impl Player {
             height: self.dc.font.height,
         };
         let use_current = self.dc.text_align & TA_UPDATECP != 0 && self.dc.pos_valid;
-        let reference = if use_current { self.dc.current_pos } else { (x as f64, y as f64) };
+        let reference = if use_current {
+            self.dc.current_pos
+        } else {
+            (x as f64, y as f64)
+        };
         let outlined = outline_text(&style, &text, glyph_indices, dx_values.as_deref());
 
         // GDI 的 y 轴向上，画面坐标 y 轴向下，因此逆时针的文字角度取负值。
@@ -1641,7 +1862,11 @@ impl Player {
                     text,
                     transform: matrix,
                     font_size: em,
-                    font_family: if style.family.trim().is_empty() { "sans-serif".into() } else { style.family.clone() },
+                    font_family: if style.family.trim().is_empty() {
+                        "sans-serif".into()
+                    } else {
+                        style.family.clone()
+                    },
                     bold: style.weight >= 600,
                     italic: style.italic,
                     fill: self.dc.text_color,
@@ -1654,12 +1879,26 @@ impl Player {
 }
 
 /// 读取 EMR_EXTTEXTOUT 的 dx 间距数组。GDI 的 dx 是有符号 INT，负字距不能按 u32 解读。
+fn matrix_is_valid(m: Matrix) -> bool {
+    let det = m.a * m.d - m.b * m.c;
+    [m.a, m.b, m.c, m.d, m.e, m.f].iter().all(|v| v.is_finite())
+        && det.is_finite()
+        && det.abs() > 1e-12
+}
+
 fn read_dx_values(rec: &[u8], dx_offset: u32, n_chars: usize, pdy: bool) -> Option<Vec<f64>> {
     if dx_offset == 0 {
         return None;
     }
     let off = dx_offset as usize;
     let step = if pdy { 8 } else { 4 };
+    let total_bytes = n_chars.checked_mul(step)?;
+    if off
+        .checked_add(total_bytes)
+        .is_none_or(|end| end > rec.len())
+    {
+        return None;
+    }
     let mut values = Vec::with_capacity(n_chars);
     for i in 0..n_chars {
         let pos = off.checked_add(i.checked_mul(step)?)?;
@@ -1693,9 +1932,16 @@ pub(crate) fn text_placement_matrix(
     let placement = Matrix::translate(reference.0, reference.1)
         // 角度在文字局部坐标下计算；逻辑 y 向上时旋转方向相反。
         .then(Matrix::rotate(if y_up { -angle } else { angle }))
-        .then(Matrix::translate(align_x, if y_up { -baseline_y } else { baseline_y }));
+        .then(Matrix::translate(
+            align_x,
+            if y_up { -baseline_y } else { baseline_y },
+        ));
     // outline_text 的局部坐标 y 向下，逻辑 y 向上时先翻 y，字形才不会倒置。
-    let placement = if y_up { placement.then(Matrix::scale(1.0, -1.0)) } else { placement };
+    let placement = if y_up {
+        placement.then(Matrix::scale(1.0, -1.0))
+    } else {
+        placement
+    };
     effective.then(placement)
 }
 
@@ -1705,14 +1951,23 @@ fn parse_font(rec: &[u8]) -> Option<FontDef> {
     let weight = u32_at(rec, 28).unwrap_or(400);
     let italic = rec.get(32).copied().unwrap_or(0) != 0;
     let face_bytes = rec.get(40..40 + 64)?;
-    let units: Vec<u16> = face_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-    let family = String::from_utf16_lossy(&units).trim_end_matches('\0').to_string();
+    let units: Vec<u16> = face_bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let family = String::from_utf16_lossy(&units)
+        .trim_end_matches('\0')
+        .to_string();
     Some(FontDef {
         height,
         escapement,
         weight: if weight == 0 { 400 } else { weight },
         italic,
-        family: if family.is_empty() { "Segoe UI".into() } else { family },
+        family: if family.is_empty() {
+            "Segoe UI".into()
+        } else {
+            family
+        },
     })
 }
 
@@ -1756,7 +2011,11 @@ pub(crate) fn make_pen(style: u32, width: f64, color: Rgb, user_style: &[f64]) -
     }
     Some(Pen {
         color,
-        width: if geometric { PenWidth::Logical } else { PenWidth::Cosmetic },
+        width: if geometric {
+            PenWidth::Logical
+        } else {
+            PenWidth::Cosmetic
+        },
         width_logical: width,
         dash,
         cap,
@@ -1769,7 +2028,11 @@ fn device_mapping(header: &EmfHeader) -> (Matrix, f64, f64, f64) {
     let bounds_h = (header.bounds.bottom - header.bounds.top).abs() as f64;
     let frame_w = (header.frame.right - header.frame.left) as f64 * 0.01;
     let frame_h = (header.frame.bottom - header.frame.top) as f64 * 0.01;
-    let device_mm = if header.device.0 > 0 && header.device.1 > 0 && header.millimeters.0 > 0 && header.millimeters.1 > 0 {
+    let device_mm = if header.device.0 > 0
+        && header.device.1 > 0
+        && header.millimeters.0 > 0
+        && header.millimeters.1 > 0
+    {
         (
             header.millimeters.0 as f64 / header.device.0 as f64,
             header.millimeters.1 as f64 / header.device.1 as f64,
@@ -1787,9 +2050,21 @@ fn device_mapping(header: &EmfHeader) -> (Matrix, f64, f64, f64) {
     // 取 min(sx, sy)：这是能让 bounds 两个方向都不超出 frame 的最大等比 scale，
     // 既保留图形自身的比例，又不会裁掉任何内容（多出的方向留在页面空白里）。
     let scale = sx.min(sy);
-    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 25.4 / 96.0 };
-    let mut page_w = if frame_w > 0.01 { frame_w } else { bounds_w * scale };
-    let mut page_h = if frame_h > 0.01 { frame_h } else { bounds_h * scale };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        25.4 / 96.0
+    };
+    let mut page_w = if frame_w > 0.01 {
+        frame_w
+    } else {
+        bounds_w * scale
+    };
+    let mut page_h = if frame_h > 0.01 {
+        frame_h
+    } else {
+        bounds_h * scale
+    };
     if !(page_w.is_finite() && page_w > 0.01 && page_w < 1_000_000.0) {
         page_w = 100.0;
     }
@@ -1798,7 +2073,12 @@ fn device_mapping(header: &EmfHeader) -> (Matrix, f64, f64, f64) {
     }
     let tx = -(header.bounds.left as f64) * scale;
     let ty = -(header.bounds.top as f64) * scale;
-    (Matrix::new(scale, 0.0, 0.0, scale, tx, ty), page_w, page_h, scale)
+    (
+        Matrix::new(scale, 0.0, 0.0, scale, tx, ty),
+        page_w,
+        page_h,
+        scale,
+    )
 }
 
 pub(crate) fn logical_rect(left: f64, top: f64, right: f64, bottom: f64) -> Path {
@@ -1830,7 +2110,14 @@ pub(crate) fn logical_ellipse(left: f64, top: f64, right: f64, bottom: f64) -> P
     path
 }
 
-pub(crate) fn logical_round_rect(left: f64, top: f64, right: f64, bottom: f64, corner_w: f64, corner_h: f64) -> Path {
+pub(crate) fn logical_round_rect(
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    corner_w: f64,
+    corner_h: f64,
+) -> Path {
     let rx = corner_w.abs() / 2.0;
     let ry = corner_h.abs() / 2.0;
     if rx <= 1e-9 || ry <= 1e-9 {
@@ -1842,13 +2129,41 @@ pub(crate) fn logical_round_rect(left: f64, top: f64, right: f64, bottom: f64, c
     let mut path = Path::new();
     path.move_to(left + rx, top);
     path.line_to(right - rx, top);
-    path.cubic_to(right - rx + k * rx, top, right, top + ry - k * ry, right, top + ry);
+    path.cubic_to(
+        right - rx + k * rx,
+        top,
+        right,
+        top + ry - k * ry,
+        right,
+        top + ry,
+    );
     path.line_to(right, bottom - ry);
-    path.cubic_to(right, bottom - ry + k * ry, right - rx + k * rx, bottom, right - rx, bottom);
+    path.cubic_to(
+        right,
+        bottom - ry + k * ry,
+        right - rx + k * rx,
+        bottom,
+        right - rx,
+        bottom,
+    );
     path.line_to(left + rx, bottom);
-    path.cubic_to(left + rx - k * rx, bottom, left, bottom - ry + k * ry, left, bottom - ry);
+    path.cubic_to(
+        left + rx - k * rx,
+        bottom,
+        left,
+        bottom - ry + k * ry,
+        left,
+        bottom - ry,
+    );
     path.line_to(left, top + ry);
-    path.cubic_to(left, top + ry - k * ry, left + rx - k * rx, top, left + rx, top);
+    path.cubic_to(
+        left,
+        top + ry - k * ry,
+        left + rx - k * rx,
+        top,
+        left + rx,
+        top,
+    );
     path.close();
     path
 }
@@ -1889,7 +2204,16 @@ pub(crate) fn arc_geometry(
     };
     let raw = if raw < 1e-9 { TAU } else { raw };
     let sweep = if clockwise { raw } else { -raw };
-    Some(ArcGeom { cx, cy, rx, ry, start_angle, sweep, start, end })
+    Some(ArcGeom {
+        cx,
+        cy,
+        rx,
+        ry,
+        start_angle,
+        sweep,
+        start,
+        end,
+    })
 }
 
 pub(crate) fn append_arc_curves(path: &mut Path, geom: &ArcGeom) {
@@ -1899,9 +2223,15 @@ pub(crate) fn append_arc_curves(path: &mut Path, geom: &ArcGeom) {
     for _ in 0..segments {
         let next = theta + delta;
         let k = 4.0 / 3.0 * (delta / 4.0).tan();
-        let p0 = (geom.cx + geom.rx * theta.cos(), geom.cy + geom.ry * theta.sin());
+        let p0 = (
+            geom.cx + geom.rx * theta.cos(),
+            geom.cy + geom.ry * theta.sin(),
+        );
         let d0 = (-geom.rx * theta.sin(), geom.ry * theta.cos());
-        let p3 = (geom.cx + geom.rx * next.cos(), geom.cy + geom.ry * next.sin());
+        let p3 = (
+            geom.cx + geom.rx * next.cos(),
+            geom.cy + geom.ry * next.sin(),
+        );
         let d1 = (-geom.rx * next.sin(), geom.ry * next.cos());
         let c1 = (p0.0 + d0.0 * k, p0.1 + d0.1 * k);
         let c2 = (p3.0 - d1.0 * k, p3.1 - d1.1 * k);
@@ -1910,7 +2240,12 @@ pub(crate) fn append_arc_curves(path: &mut Path, geom: &ArcGeom) {
     }
 }
 
-fn angle_arc_geometry(center: (f64, f64), radius: f64, start_deg: f64, sweep_deg: f64) -> Option<ArcGeom> {
+fn angle_arc_geometry(
+    center: (f64, f64),
+    radius: f64,
+    start_deg: f64,
+    sweep_deg: f64,
+) -> Option<ArcGeom> {
     let radius = radius.abs();
     if radius <= 1e-9 || !radius.is_finite() {
         return None;
@@ -1925,8 +2260,14 @@ fn angle_arc_geometry(center: (f64, f64), radius: f64, start_deg: f64, sweep_deg
         ry: radius,
         start_angle: start,
         sweep,
-        start: (center.0 + radius * start.cos(), center.1 + radius * start.sin()),
-        end: (center.0 + radius * (start + sweep).cos(), center.1 + radius * (start + sweep).sin()),
+        start: (
+            center.0 + radius * start.cos(),
+            center.1 + radius * start.sin(),
+        ),
+        end: (
+            center.0 + radius * (start + sweep).cos(),
+            center.1 + radius * (start + sweep).sin(),
+        ),
     })
 }
 
@@ -1936,14 +2277,15 @@ fn logical_polydraw(points: &[(f64, f64)], types: &[u8]) -> Vec<(Path, bool)> {
     let mut started = false;
     let mut closed = false;
     let mut bezier: Vec<(f64, f64)> = Vec::new();
-    let push = |path: &mut Path, started: &mut bool, closed: &mut bool, result: &mut Vec<(Path, bool)>| {
-        if *started {
-            let taken = std::mem::take(path);
-            result.push((taken, *closed));
-            *started = false;
-            *closed = false;
-        }
-    };
+    let push =
+        |path: &mut Path, started: &mut bool, closed: &mut bool, result: &mut Vec<(Path, bool)>| {
+            if *started {
+                let taken = std::mem::take(path);
+                result.push((taken, *closed));
+                *started = false;
+                *closed = false;
+            }
+        };
     for (point, &kind) in points.iter().zip(types.iter()) {
         let base = kind & 0x06;
         let close = kind & 0x01 != 0;
@@ -1972,7 +2314,14 @@ fn logical_polydraw(points: &[(f64, f64)], types: &[u8]) -> Vec<(Path, bool)> {
                         current.move_to(bezier[0].0, bezier[0].1);
                         started = true;
                     }
-                    current.cubic_to(bezier[0].0, bezier[0].1, bezier[1].0, bezier[1].1, bezier[2].0, bezier[2].1);
+                    current.cubic_to(
+                        bezier[0].0,
+                        bezier[0].1,
+                        bezier[1].0,
+                        bezier[1].1,
+                        bezier[2].0,
+                        bezier[2].1,
+                    );
                     bezier.clear();
                     if close {
                         current.close();
@@ -1987,7 +2336,13 @@ fn logical_polydraw(points: &[(f64, f64)], types: &[u8]) -> Vec<(Path, bool)> {
     result
 }
 
-pub(crate) fn transform_bounds(matrix: Matrix, min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Bounds {
+pub(crate) fn transform_bounds(
+    matrix: Matrix,
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Bounds {
     let corners = [
         matrix.apply(min_x, min_y),
         matrix.apply(max_x, min_y),
@@ -2007,13 +2362,29 @@ pub(crate) fn decode_ansi(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         return String::new();
     }
-    let needed = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut(), 0) };
+    let needed = unsafe {
+        MultiByteToWideChar(
+            0,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     if needed <= 0 {
         return bytes.iter().map(|&b| b as char).collect();
     }
     let mut buffer = vec![0u16; needed as usize];
     let written = unsafe {
-        MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, buffer.as_mut_ptr(), needed)
+        MultiByteToWideChar(
+            0,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            buffer.as_mut_ptr(),
+            needed,
+        )
     };
     if written <= 0 {
         return bytes.iter().map(|&b| b as char).collect();
@@ -2054,7 +2425,10 @@ mod tests {
         // 这里验证编码后 outline_text 的低 16 位取值能逐个还原原索引。
         let indices: [u16; 5] = [0x0041, 0xD800, 0xDC00, 0xDFFF, 0xFFFF];
         let encoded = encode_glyph_indices(&indices);
-        let recovered: Vec<u16> = encoded.chars().map(|c| (c as u32 & 0xFFFF) as u16).collect();
+        let recovered: Vec<u16> = encoded
+            .chars()
+            .map(|c| (c as u32 & 0xFFFF) as u16)
+            .collect();
         assert_eq!(recovered, indices);
     }
 
@@ -2066,7 +2440,10 @@ mod tests {
         let matrix = text_placement_matrix(effective, (0.0, 0.0), 0.0, 0.0, 10.0);
         let top = matrix.apply(0.0, -10.0);
         let baseline = matrix.apply(0.0, 0.0);
-        assert!(top.1 < baseline.1, "y 向上映射时文字仍应直立，顶部应在基线上方");
+        assert!(
+            top.1 < baseline.1,
+            "y 向上映射时文字仍应直立，顶部应在基线上方"
+        );
     }
 
     #[test]
@@ -2084,8 +2461,12 @@ mod tests {
     /// 一个矩形正好铺满 bounds，模拟 CAD「按实体范围复制」的场景。
     fn full_bounds_emf() -> Vec<u8> {
         let mut b = vec![0u8; 88];
-        let put_u32 = |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-        let put_i32 = |buf: &mut [u8], off: usize, v: i32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        let put_u32 = |buf: &mut [u8], off: usize, v: u32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+        };
+        let put_i32 = |buf: &mut [u8], off: usize, v: i32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+        };
         put_u32(&mut b, 0, 1); // EMR_HEADER
         put_u32(&mut b, 4, 88); // 头长度
         // bounds（逻辑单位）
@@ -2124,18 +2505,34 @@ mod tests {
     fn fixture_page_and_full_svg_match_frame_ratio() {
         // 真实样例：整页 SVG 比例等于 EMF frame 比例；裁剪 SVG 比例等于「内容包围盒 + 边距」比例。
         for (name, bytes) in [
-            ("sample_emfonly.emf", &include_bytes!("../../tests/fixtures/sample_emfonly.emf")[..]),
-            ("sample_dual.emf", &include_bytes!("../../tests/fixtures/sample_dual.emf")[..]),
+            (
+                "sample_emfonly.emf",
+                &include_bytes!("../../tests/fixtures/sample_emfonly.emf")[..],
+            ),
+            (
+                "sample_dual.emf",
+                &include_bytes!("../../tests/fixtures/sample_dual.emf")[..],
+            ),
         ] {
             let h = parse_header(bytes).unwrap();
             let frame_w = (h.frame.right - h.frame.left) as f64 * 0.01;
             let frame_h = (h.frame.bottom - h.frame.top) as f64 * 0.01;
             let frame_ratio = frame_w / frame_h;
             let d = parse_emf(bytes).unwrap();
-            let full = super::super::render_svg(&d, &super::super::ConvertOptions { trim: false, ..Default::default() });
+            let full = super::super::render_svg(
+                &d,
+                &super::super::ConvertOptions {
+                    trim: false,
+                    ..Default::default()
+                },
+            );
             let trimmed = super::super::render_svg(
                 &d,
-                &super::super::ConvertOptions { trim: true, margin_mm: 2.0, ..Default::default() },
+                &super::super::ConvertOptions {
+                    trim: true,
+                    margin_mm: 2.0,
+                    ..Default::default()
+                },
             );
             let bounds = d.content_bounds().expect("样例应有内容");
             let expected_w = bounds.width() + 4.0;
@@ -2154,7 +2551,10 @@ mod tests {
                 trimmed.height_mm,
                 trimmed.width_mm / trimmed.height_mm,
             );
-            assert!((d.page_width_mm / d.page_height_mm - frame_ratio).abs() < 1e-6, "{name}: 页面比例偏离 frame");
+            assert!(
+                (d.page_width_mm / d.page_height_mm - frame_ratio).abs() < 1e-6,
+                "{name}: 页面比例偏离 frame"
+            );
             assert!(
                 (full.width_mm / full.height_mm - frame_ratio).abs() < 1e-6,
                 "{name}: 整页 SVG 比例 {} 偏离 frame 比例 {}",
@@ -2163,10 +2563,22 @@ mod tests {
             );
             // 裁剪视图紧贴内容包围盒 + 2mm 边距，不再按 frame 比例扩展。
             assert!(trimmed.trimmed, "{name}: 应标记为已裁剪");
-            assert!((trimmed.view_width_mm - expected_w).abs() < 1e-6, "{name}: 裁剪宽度报告应等于内容+边距");
-            assert!((trimmed.view_height_mm - expected_h).abs() < 1e-6, "{name}: 裁剪高度报告应等于内容+边距");
-            assert!((trimmed.width_mm - expected_w).abs() < 1e-6, "{name}: 输出宽度应紧贴内容+边距");
-            assert!((trimmed.height_mm - expected_h).abs() < 1e-6, "{name}: 输出高度应紧贴内容+边距");
+            assert!(
+                (trimmed.view_width_mm - expected_w).abs() < 1e-6,
+                "{name}: 裁剪宽度报告应等于内容+边距"
+            );
+            assert!(
+                (trimmed.view_height_mm - expected_h).abs() < 1e-6,
+                "{name}: 裁剪高度报告应等于内容+边距"
+            );
+            assert!(
+                (trimmed.width_mm - expected_w).abs() < 1e-6,
+                "{name}: 输出宽度应紧贴内容+边距"
+            );
+            assert!(
+                (trimmed.height_mm - expected_h).abs() < 1e-6,
+                "{name}: 输出高度应紧贴内容+边距"
+            );
             assert!(
                 (trimmed.width_mm / trimmed.height_mm - expected_w / expected_h).abs() < 1e-6,
                 "{name}: 裁剪 SVG 比例 {} 应等于内容+边距比例 {}",
@@ -2187,7 +2599,13 @@ mod tests {
         assert!((drawing.page_height_mm - 297.5).abs() < 1e-6);
 
         // 未裁剪：整页即 frame。
-        let full = super::super::render_svg(&drawing, &super::super::ConvertOptions { trim: false, ..Default::default() });
+        let full = super::super::render_svg(
+            &drawing,
+            &super::super::ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
+        );
         assert!((full.width_mm / full.height_mm - frame_ratio).abs() < 1e-3);
 
         // 按实体范围裁剪（无边距）：输出紧贴等比映射后的内容（仍为 2:1），
@@ -2195,10 +2613,20 @@ mod tests {
         let bounds = drawing.content_bounds().expect("应存在矩形内容包围盒");
         let trimmed = super::super::render_svg(
             &drawing,
-            &super::super::ConvertOptions { trim: true, margin_mm: 0.0, ..Default::default() },
+            &super::super::ConvertOptions {
+                trim: true,
+                margin_mm: 0.0,
+                ..Default::default()
+            },
         );
-        assert!((trimmed.width_mm - bounds.width()).abs() < 1e-6, "裁剪宽度应等于内容宽度");
-        assert!((trimmed.height_mm - bounds.height()).abs() < 1e-6, "裁剪高度应等于内容高度");
+        assert!(
+            (trimmed.width_mm - bounds.width()).abs() < 1e-6,
+            "裁剪宽度应等于内容宽度"
+        );
+        assert!(
+            (trimmed.height_mm - bounds.height()).abs() < 1e-6,
+            "裁剪高度应等于内容高度"
+        );
         assert!((trimmed.view_width_mm - bounds.width()).abs() < 1e-6);
         assert!((trimmed.view_height_mm - bounds.height()).abs() < 1e-6);
         let content_ratio = bounds.width() / bounds.height();
@@ -2211,19 +2639,35 @@ mod tests {
             (ratio - content_ratio).abs() < 1e-6,
             "裁剪 SVG 宽高比 {ratio} 应等于内容比例 {content_ratio}，而不是 frame 比例 {frame_ratio}"
         );
-        assert!((ratio - frame_ratio).abs() > 1e-2, "不得按 frame 比例扩展空白");
+        assert!(
+            (ratio - frame_ratio).abs() > 1e-2,
+            "不得按 frame 比例扩展空白"
+        );
 
         // 附加 5mm 边距：输出紧贴「内容包围盒四周各加 5mm」，比例随内容+边距变化。
         let trimmed_margin = super::super::render_svg(
             &drawing,
-            &super::super::ConvertOptions { trim: true, margin_mm: 5.0, ..Default::default() },
+            &super::super::ConvertOptions {
+                trim: true,
+                margin_mm: 5.0,
+                ..Default::default()
+            },
         );
         let expected_w = bounds.width() + 10.0;
         let expected_h = bounds.height() + 10.0;
-        assert!((trimmed_margin.width_mm - expected_w).abs() < 1e-6, "实际宽度 {} mm", trimmed_margin.width_mm);
-        assert!((trimmed_margin.height_mm - expected_h).abs() < 1e-6, "实际高度 {} mm", trimmed_margin.height_mm);
         assert!(
-            (trimmed_margin.width_mm / trimmed_margin.height_mm - expected_w / expected_h).abs() < 1e-6,
+            (trimmed_margin.width_mm - expected_w).abs() < 1e-6,
+            "实际宽度 {} mm",
+            trimmed_margin.width_mm
+        );
+        assert!(
+            (trimmed_margin.height_mm - expected_h).abs() < 1e-6,
+            "实际高度 {} mm",
+            trimmed_margin.height_mm
+        );
+        assert!(
+            (trimmed_margin.width_mm / trimmed_margin.height_mm - expected_w / expected_h).abs()
+                < 1e-6,
             "带边距裁剪的 SVG 比例应等于内容+边距比例"
         );
     }
@@ -2232,8 +2676,18 @@ mod tests {
     fn device_mapping_is_uniform_and_maps_square_to_square() {
         // 逻辑 bounds 与物理 frame 比例不同时，x/y 必须使用同一个 scale。
         let header = EmfHeader {
-            bounds: RectI { left: -5, top: 0, right: 731, bottom: 538 },
-            frame: RectI { left: -78, top: 0, right: 11365, bottom: 8369 },
+            bounds: RectI {
+                left: -5,
+                top: 0,
+                right: 731,
+                bottom: 538,
+            },
+            frame: RectI {
+                left: -78,
+                top: 0,
+                right: 11365,
+                bottom: 8369,
+            },
             device: (3840, 2160),
             millimeters: (597, 336),
             n_handles: 0,
@@ -2242,26 +2696,54 @@ mod tests {
         let (mapping, page_w, page_h, px_mm) = device_mapping(&header);
         let bounds_w = (header.bounds.right - header.bounds.left) as f64;
         let bounds_h = (header.bounds.bottom - header.bounds.top) as f64;
-        assert!((mapping.a - mapping.d).abs() < 1e-12, "x/y scale 必须相等，避免拉伸");
+        assert!(
+            (mapping.a - mapping.d).abs() < 1e-12,
+            "x/y scale 必须相等，避免拉伸"
+        );
         assert!(mapping.a > 0.0);
-        assert!(mapping.b.abs() < 1e-12 && mapping.c.abs() < 1e-12, "不应引入剪切/旋转");
+        assert!(
+            mapping.b.abs() < 1e-12 && mapping.c.abs() < 1e-12,
+            "不应引入剪切/旋转"
+        );
         // 逻辑边界映射后不超出 frame，保证内容不被裁切。
-        assert!(bounds_w * mapping.a <= page_w + 1e-9, "内容宽度不应超出页面");
-        assert!(bounds_h * mapping.d <= page_h + 1e-9, "内容高度不应超出页面");
+        assert!(
+            bounds_w * mapping.a <= page_w + 1e-9,
+            "内容宽度不应超出页面"
+        );
+        assert!(
+            bounds_h * mapping.d <= page_h + 1e-9,
+            "内容高度不应超出页面"
+        );
         assert!((page_w - 114.43).abs() < 1e-6 && (page_h - 83.69).abs() < 1e-6);
-        assert!((page_w / page_h - 114.43 / 83.69).abs() < 1e-9, "页面比例应等于 frame 比例");
+        assert!(
+            (page_w / page_h - 114.43 / 83.69).abs() < 1e-9,
+            "页面比例应等于 frame 比例"
+        );
         assert!((px_mm - mapping.a).abs() < 1e-12);
 
         // 逻辑正方形（400×400）变换后仍是正方形。
         let p0 = mapping.apply(0.0, 0.0);
         let px = mapping.apply(400.0, 0.0);
         let py = mapping.apply(0.0, 400.0);
-        assert!(((px.0 - p0.0) - (py.1 - p0.1)).abs() < 1e-9, "逻辑正方形不应被拉伸成矩形");
+        assert!(
+            ((px.0 - p0.0) - (py.1 - p0.1)).abs() < 1e-9,
+            "逻辑正方形不应被拉伸成矩形"
+        );
 
         // 更强的非等比场景：bounds 为正方形，frame 为 600×297.5。
         let square_header = EmfHeader {
-            bounds: RectI { left: 0, top: 0, right: 10000, bottom: 10000 },
-            frame: RectI { left: 0, top: 0, right: 60000, bottom: 29750 },
+            bounds: RectI {
+                left: 0,
+                top: 0,
+                right: 10000,
+                bottom: 10000,
+            },
+            frame: RectI {
+                left: 0,
+                top: 0,
+                right: 60000,
+                bottom: 29750,
+            },
             device: (1000, 1000),
             millimeters: (1000, 1000),
             n_handles: 0,
@@ -2272,7 +2754,10 @@ mod tests {
         assert!((page_w - 600.0).abs() < 1e-6 && (page_h - 297.5).abs() < 1e-6);
         let square_w = 10000.0 * mapping.a;
         let square_h = 10000.0 * mapping.d;
-        assert!((square_w - square_h).abs() < 1e-9, "逻辑正方形映射后应保持正方形");
+        assert!(
+            (square_w - square_h).abs() < 1e-9,
+            "逻辑正方形映射后应保持正方形"
+        );
         assert!(square_w <= page_w + 1e-9 && square_h <= page_h + 1e-9);
     }
 
@@ -2445,16 +2930,33 @@ mod tests {
 
         let output = super::super::render_svg(
             &drawing,
-            &super::super::ConvertOptions { trim: false, ..Default::default() },
+            &super::super::ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
         );
-        assert!(output.svg.contains("<clipPath id=\"clip0\""), "SVG: {}", output.svg);
-        assert!(output.svg.contains("clipPathUnits=\"userSpaceOnUse\""), "SVG: {}", output.svg);
         assert!(
-            output.svg.contains("<rect x=\"10\" y=\"20\" width=\"40\" height=\"40\"/>"),
+            output.svg.contains("<clipPath id=\"clip0\""),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            output.svg.contains("clipPathUnits=\"userSpaceOnUse\""),
+            "SVG: {}",
+            output.svg
+        );
+        assert!(
+            output
+                .svg
+                .contains("<rect x=\"10\" y=\"20\" width=\"40\" height=\"40\"/>"),
             "clipPath 矩形应与裁剪区域一致：{}",
             output.svg
         );
-        assert!(output.svg.contains("<g clip-path=\"url(#clip0)\">"), "SVG: {}", output.svg);
+        assert!(
+            output.svg.contains("<g clip-path=\"url(#clip0)\">"),
+            "SVG: {}",
+            output.svg
+        );
     }
 
     #[test]
@@ -2573,7 +3075,15 @@ mod tests {
         put_u32(&mut select, 4, 12);
         put_u32(&mut select, 8, 5); // RGN_COPY
         let bytes = clip_emf(&[
-            begin, moveto, lineto1, lineto2, lineto3, close, end, select, rec_rectangle(),
+            begin,
+            moveto,
+            lineto1,
+            lineto2,
+            lineto3,
+            close,
+            end,
+            select,
+            rec_rectangle(),
         ]);
         let drawing = parse_emf(&bytes).unwrap();
         assert_eq!(drawing.items.len(), 1);
@@ -2591,9 +3101,20 @@ mod tests {
         assert!(shape_clip(&drawing, 0).is_some());
         let output = super::super::render_svg(
             &drawing,
-            &super::super::ConvertOptions { trim: false, ..Default::default() },
+            &super::super::ConvertOptions {
+                trim: false,
+                ..Default::default()
+            },
         );
-        assert!(!output.svg.contains("clipPath"), "覆盖整个图元的裁剪应省略：{}", output.svg);
-        assert!(!output.svg.contains("clip-path"), "覆盖整个图元的裁剪应省略：{}", output.svg);
+        assert!(
+            !output.svg.contains("clipPath"),
+            "覆盖整个图元的裁剪应省略：{}",
+            output.svg
+        );
+        assert!(
+            !output.svg.contains("clip-path"),
+            "覆盖整个图元的裁剪应省略：{}",
+            output.svg
+        );
     }
 }
