@@ -380,6 +380,8 @@ pub struct BetterSvgApp {
     // 检查更新状态
     checking_update: bool,
     update_status: Option<String>,
+    /// 发现新版本时的 Release 页面链接；仅 Available 时存在。
+    update_url: Option<String>,
 }
 
 impl BetterSvgApp {
@@ -425,6 +427,7 @@ impl BetterSvgApp {
             settings_due: None,
             checking_update: false,
             update_status: None,
+            update_url: None,
         }
     }
 
@@ -596,6 +599,7 @@ impl BetterSvgApp {
                         Ok(crate::updater::UpdateCheckResult::UpToDate { current }) => {
                             let msg = format!("已是最新版本（v{current}）");
                             self.update_status = Some(msg.clone());
+                            self.update_url = None;
                             self.status = msg;
                         }
                         Ok(crate::updater::UpdateCheckResult::Available {
@@ -603,14 +607,16 @@ impl BetterSvgApp {
                             latest,
                             url,
                         }) => {
-                            let msg = format!("发现新版本 {latest}（当前 v{current}）：{url}");
+                            let msg = format!("发现新版本 {latest}（当前 v{current}）");
                             self.update_status = Some(msg.clone());
+                            self.update_url = Some(url);
                             self.status = msg;
                             ui.toast(format!("发现新版本 {latest}")).success();
                         }
                         Err(err) => {
                             let msg = format!("检查更新失败：{err}");
                             self.update_status = Some(msg.clone());
+                            self.update_url = None;
                             self.status = msg;
                         }
                     }
@@ -2682,6 +2688,7 @@ impl BetterSvgApp {
         }
         self.checking_update = true;
         self.update_status = Some("正在检查更新…".into());
+        self.update_url = None;
         self.status = "正在检查更新…".into();
         let tx = self.tx.clone();
         let waker: cpui::Waker = ui.waker();
@@ -2698,6 +2705,7 @@ impl BetterSvgApp {
             return;
         }
         let mut start_update = false;
+        let mut open_url_request: Option<String> = None;
         ui.dialog("about").title("关于 / 帮助").children(|ui| {
             ui.column().w(460).gap(8).children(|ui| {
                 ui.text("betterSVG").text_size(18).font_semibold();
@@ -2713,6 +2721,15 @@ impl BetterSvgApp {
                 if let Some(msg) = self.update_status.as_deref() {
                     ui.text(msg).text_sm().muted();
                 }
+                if let Some(url) = self.update_url.as_deref() {
+                    ui.row().w_fill().gap(6).items_center().children(|ui| {
+                        if ui.button("打开更新页面").primary().clicked() {
+                            open_url_request = Some(url.to_string());
+                        }
+                    });
+                    // URL 可能很长：占满行宽并截断，保证按钮始终在 460 宽的弹窗内可见。
+                    ui.text(url).text_sm().muted().w_fill().truncate();
+                }
                 ui.separator();
                 ui.text("快捷键").text_sm().font_semibold();
                 ui.text("Ctrl+R 读取剪贴板　Ctrl+O 打开文件　Ctrl+S 保存 SVG　Ctrl+C 复制 SVG")
@@ -2722,6 +2739,9 @@ impl BetterSvgApp {
                     .text_sm()
                     .muted();
                 ui.row().w_fill().justify_end().gap(6).children(|ui| {
+                    if ui.button("GitHub Releases").outline().clicked() {
+                        open_url_request = Some(crate::updater::RELEASES_PAGE_URL.to_string());
+                    }
                     let update_label = if self.checking_update {
                         "检查中…"
                     } else {
@@ -2742,6 +2762,19 @@ impl BetterSvgApp {
         });
         if start_update {
             self.begin_update_check(ui);
+        }
+        if let Some(url) = open_url_request {
+            match crate::updater::open_url(&url) {
+                Ok(()) => {
+                    self.status = "已在浏览器中打开更新页面".into();
+                    ui.toast("已在浏览器中打开更新页面").success();
+                }
+                Err(err) => {
+                    let msg = format!("无法打开浏览器：{err}");
+                    self.status = msg.clone();
+                    ui.toast(msg).danger();
+                }
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! 轻量「检查更新」模块：查询 GitHub Releases API，零新增 Cargo 依赖。
+//! 轻量「检查更新」模块：查询 GitHub Releases API，并在 Windows 上用系统默认浏览器打开链接。
 
 use std::cmp::Ordering;
 
@@ -79,6 +79,70 @@ pub fn compare_versions(
     }
 }
 
+/// 校验仅允许 http:// 或 https:// 开头的链接，拒绝其它协议、空白与控制字符，
+/// 避免把任意协议或命令行参数交给系统外壳。
+pub fn validate_http_url(url: &str) -> Result<(), String> {
+    if url.is_empty() {
+        return Err("链接为空".into());
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("链接包含空白或控制字符".into());
+    }
+    let rest = url
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("http://"))
+        .map(|_| &url[7..])
+        .or_else(|| {
+            url.get(..8)
+                .filter(|s| s.eq_ignore_ascii_case("https://"))
+                .map(|_| &url[8..])
+        });
+    match rest {
+        Some(host) if !host.is_empty() && !host.starts_with('/') => Ok(()),
+        Some(_) => Err("链接缺少主机名".into()),
+        None => Err("仅支持打开 http/https 链接".into()),
+    }
+}
+
+/// 用系统默认浏览器打开 http/https 链接。
+pub fn open_url(url: &str) -> Result<(), String> {
+    validate_http_url(url)?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        fn wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        let verb = wide("open");
+        let target = wide(url);
+        // SAFETY: verb/target 都是空终止的 UTF-16 缓冲区；其余指针按 ShellExecuteW
+        // 约定传 NULL；调用仅启动系统默认浏览器，不涉及借用或所有权。
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result as isize;
+        if code > 32 {
+            Ok(())
+        } else {
+            Err(format!("系统未能启动默认浏览器（错误码 {code}）"))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前平台暂不支持打开浏览器，请手动访问链接".into())
+    }
+}
+
 pub fn check_for_updates() -> Result<UpdateCheckResult, String> {
     let current = env!("CARGO_PKG_VERSION");
     #[cfg(windows)]
@@ -134,5 +198,42 @@ mod tests {
         assert!(parse_semver("invalid").is_none());
         assert!(parse_semver("1.2").is_none());
         assert!(parse_semver("1.2.3.4").is_none());
+    }
+
+    #[test]
+    fn validate_http_url_accepts_only_http_and_https() {
+        assert!(
+            validate_http_url("https://github.com/yandongqiang/betterSVG/releases/latest").is_ok()
+        );
+        assert!(validate_http_url("http://example.com/path?x=1#frag").is_ok());
+        assert!(validate_http_url("HTTPS://Example.com/Release").is_ok());
+
+        for bad in [
+            "",
+            "file:///C:/Windows/System32/calc.exe",
+            "cmd:calc",
+            "cmd://calc",
+            "powershell:Start-Process calc",
+            "javascript:alert(1)",
+            "ftp://example.com/file",
+            "mailto:someone@example.com",
+            "https://",
+            "http://",
+            "https:///path",
+            " http://example.com",
+            "http://example.com ",
+            "http://example.com/a b",
+            "https://exa\nmple.com",
+            "https://example.com/\r\ncalc",
+        ] {
+            assert!(validate_http_url(bad).is_err(), "应拒绝非法链接：{bad:?}");
+        }
+    }
+
+    #[test]
+    fn open_url_rejects_non_http_without_launching_browser() {
+        assert!(open_url("").is_err());
+        assert!(open_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(open_url("cmd://calc").is_err());
     }
 }
