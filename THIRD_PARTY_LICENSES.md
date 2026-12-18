@@ -20,7 +20,7 @@ betterSVG 自身以 MIT 许可证发布，全文见根目录 `LICENSE`。
 
 | 依赖 | 版本 | 许可证 |
 | --- | --- | --- |
-| `bettersvg` | 0.2.1 | MIT（本项目） |
+| `bettersvg` | 0.2.2 | MIT（本项目） |
 | `cpui` | 0.4.0 | Apache-2.0 |
 | `cpui-render` | 0.4.0 | Apache-2.0 |
 | `cpui-icons` | 0.4.0 | Apache-2.0 |
