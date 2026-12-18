@@ -1,0 +1,10 @@
+/target
+**/target
+*.pdb
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,18 @@
+[package]
+name = "bettersvg-app"    # 内部包名（目录 crates/bettersvg-app，产物名见 [[bin]]）
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "betterSVG 的 CPUI 全功能版：把 CAD 剪贴板中的 EMF/WMF 图形转换为 SVG"
+readme = "../../README.md"
+publish = false
+
+[[bin]]
+name = "betterSVG"
+path = "src/main.rs"
+
+[dependencies]
+bettersvg = { path = "../bettersvg" }
+cpui = "=0.4.0"
+resvg = "=0.45.1"
